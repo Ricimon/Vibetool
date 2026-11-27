@@ -1,0 +1,80 @@
+{
+    // Build & deploy tasks for the Qt "Hello, World!" project.
+    //
+    // Qt's CMake integration (find_package(Qt6) on Windows) already wires a
+    // windeployqt POST_BUILD step, so `cmake --build` normally copies the Qt
+    // DLLs next to the exe by itself. That lookup happens at *configure* time
+    // (find_program(windeployqt), hinted at <Qt>\bin): if it didn't find the
+    // tool, the step is silently dropped and you get an exe with no DLLs.
+    // In that case: put <Qt install>\<kit>\bin on your PATH, delete build\,
+    // and reconfigure (task 1 below).
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "qt-configure (Qt6)",
+            "type": "shell",
+            "command": "cmake",
+            "args": [
+                "-S",
+                "${workspaceFolder}",
+                "-B",
+                "${workspaceFolder}/build"
+                // Uncomment if find_package(Qt6) fails to locate your Qt:
+                // , "-DCMAKE_PREFIX_PATH=C:\\Qt\\<qt6-root>"
+            ],
+            "problemMatcher": []
+        },
+        {
+            "label": "qt-build (Qt6)",
+            "type": "shell",
+            "command": "cmake",
+            "args": [
+                "--build",
+                "${workspaceFolder}/build",
+                "--config",
+                "Release"
+            ],
+            // Default build task: Ctrl+Shift+B / F7. The configure step is a
+            // cheap no-op once done, and it is what (re)registers Qt's
+            // windeployqt post-build step.
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "dependsOn": [
+                "qt-configure (Qt6)"
+            ],
+            "problemMatcher": [
+                "$msCompile"
+            ],
+            "presentation": {
+                "reveal": "always"
+            }
+        },
+        {
+            "label": "qt-deploy DLLs (windeployqt)",
+            "type": "shell",
+            // Must be resolvable on PATH, or replace with the full path
+            // <Qt install>\<kit>\bin\windeployqt.exe of the kit you built with.
+            "command": "windeployqt",
+            "args": [
+                "${workspaceFolder}/build/bin/hello.exe"
+            ],
+            "dependsOn": [
+                "qt-build (Qt6)"
+            ],
+            "problemMatcher": []
+        },
+        {
+            "label": "clean",
+            "type": "shell",
+            "command": "cmake",
+            "args": [
+                "--build",
+                "${workspaceFolder}/build",
+                "--target",
+                "clean"
+            ]
+        }
+    ]
+}
