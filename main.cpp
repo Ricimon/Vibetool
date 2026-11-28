@@ -12,6 +12,7 @@
 #include <QPushButton>    // a clickable button widget
 #include <QVBoxLayout>    // a layout: places widgets in a vertical column and re-lays them out on resize
 #include <QWidget>        // the basic window/widget type
+#include "qt_utils.h"
 
 int main(int argc, char *argv[])
 {
@@ -34,7 +35,8 @@ int main(int argc, char *argv[])
 
     // The button lives in a row of its own at the top; the stretch after it
     // is what pushes the button against the left edge (top-left corner).
-    QPushButton *button = new QPushButton("Click me", &window);
+    QPushButton *button = createQPushButtonWithWordWrap(&window, "Image converter");
+    button->setFixedSize(QSize(90, 90));   // square: same width and height, and fixed on resize
     QHBoxLayout *topRow = new QHBoxLayout();
     topRow->addWidget(button);
     topRow->addStretch();
