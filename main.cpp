@@ -23,7 +23,7 @@ int main(int argc, char *argv[])
     // It is resizable by default — there is no flag to enable that,
     // unlike WS_THICKFRAME in Win32: thick frames are just how windows work here.
     QWidget window;
-    window.setWindowTitle("Hello, World!");  // text in the title bar
+    window.setWindowTitle("Vibetool");  // text in the title bar
     window.resize(400, 300);                 // starting size; user can resize freely
 
     // The text itself is a widget, placed inside the window.

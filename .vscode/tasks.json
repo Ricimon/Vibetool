@@ -11,7 +11,7 @@
     "version": "2.0.0",
     "tasks": [
         {
-            "label": "qt-configure (Qt6)",
+            "label": "configure",
             "type": "shell",
             "command": "cmake",
             "args": [
@@ -19,30 +19,27 @@
                 "${workspaceFolder}",
                 "-B",
                 "${workspaceFolder}/build"
-                // Uncomment if find_package(Qt6) fails to locate your Qt:
-                // , "-DCMAKE_PREFIX_PATH=C:\\Qt\\<qt6-root>"
             ],
             "problemMatcher": []
         },
         {
-            "label": "qt-build (Qt6)",
+            "label": "build debug",
             "type": "shell",
             "command": "cmake",
             "args": [
                 "--build",
                 "${workspaceFolder}/build",
                 "--config",
-                "Release"
+                "Debug",
+                "--target",
+                "vibetool-debug"
             ],
-            // Default build task: Ctrl+Shift+B / F7. The configure step is a
-            // cheap no-op once done, and it is what (re)registers Qt's
-            // windeployqt post-build step.
             "group": {
                 "kind": "build",
                 "isDefault": true
             },
             "dependsOn": [
-                "qt-configure (Qt6)"
+                "configure"
             ],
             "problemMatcher": [
                 "$msCompile"
@@ -52,16 +49,36 @@
             }
         },
         {
-            "label": "qt-deploy DLLs (windeployqt)",
+            "label": "build release",
             "type": "shell",
-            // Must be resolvable on PATH, or replace with the full path
-            // <Qt install>\<kit>\bin\windeployqt.exe of the kit you built with.
-            "command": "windeployqt",
+            "command": "cmake",
             "args": [
-                "${workspaceFolder}/build/bin/hello.exe"
+                "--build",
+                "${workspaceFolder}/build",
+                "--config",
+                "Release",
+                "--target",
+                "vibetool"
             ],
             "dependsOn": [
-                "qt-build (Qt6)"
+                "configure"
+            ],
+            "problemMatcher": [
+                "$msCompile"
+            ],
+            "presentation": {
+                "reveal": "always"
+            }
+        },
+        {
+            "label": "deploy DLLs (windeployqt)",
+            "type": "shell",
+            "command": "windeployqt",
+            "args": [
+                "${workspaceFolder}/build/bin/vibetool.exe"
+            ],
+            "dependsOn": [
+                "build release"
             ],
             "problemMatcher": []
         },
