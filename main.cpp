@@ -53,9 +53,9 @@ int main(int argc, char *argv[])
 
     pages->addWidget(home);
 
-    // The sub-page lives in the image_converter/ folder. Its factory takes one
+    // The sub-page lives in the image_converter/ folder. Its constructor takes one
     // callback: what "go back to Home" must do.
-    QWidget *converterPage = createImageConverterPage(
+    ImageConverterPage *converterPage = new ImageConverterPage(
         [pages, home]() { pages->setCurrentWidget(home); });
 
     QObject::connect(converterBtn, &QPushButton::clicked, [pages, converterPage]() {
