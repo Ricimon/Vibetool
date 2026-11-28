@@ -1,6 +1,6 @@
 // Qt "Vibetool" — a home page with an "Image converter" button. The button
 // opens the image converter sub-page (folder image_converter/), which has a
-// button in the top-right corner that goes back to Home.
+// button in the top-left corner that goes back to Home.
 //
 // This is the Qt equivalent of ../simple_windows_window: one file, one window.
 // Compare with that project and you can see exactly what Qt does for you:
@@ -27,7 +27,7 @@ int main(int argc, char *argv[])
     window.resize(400, 300);            // starting size; user can resize freely
 
     // The window shows one page at a time. Home is added first, and every
-    // sub-page's top-right button goes back to it.
+    // sub-page's top-left button goes back to it.
     QStackedWidget *pages = new QStackedWidget(&window);
     QVBoxLayout *winLayout = new QVBoxLayout(&window);
     winLayout->addWidget(pages);

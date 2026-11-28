@@ -7,7 +7,7 @@
 #include <QWidget>
 
 // Placeholder sub-page: centered content, and the sub-page convention —
-// a button in the top-right corner that goes back to Home.
+// a button in the top-left corner that goes back to Home.
 QWidget *createImageConverterPage(std::function<void()> goHome)
 {
     auto page = new QWidget();
