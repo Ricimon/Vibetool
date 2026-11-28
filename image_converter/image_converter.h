@@ -7,11 +7,13 @@ class QDragEnterEvent;
 class QDragLeaveEvent;
 class QDropEvent;
 class QFrame;
+class QLabel;
 class QLineEdit;
 class QResizeEvent;
 
 // The image converter sub-page. A path box sits in the middle of the page;
-// drag a file from Explorer onto the page and the box gets its path.
+// drag a file from Explorer onto the page and the box gets its path. If the
+// file is an image, a preview of it shows beneath the box.
 class ImageConverterPage : public QWidget
 {
     Q_OBJECT
@@ -28,6 +30,9 @@ protected:
     void resizeEvent(QResizeEvent *event) override;         // keep the border frame full-size
 
 private:
+    void updatePreview() const;   // load whatever image the box names (or clear, if none)
+
     QLineEdit *pathEdit;
+    QLabel *preview;      // image preview, shown beneath the path box after a drop
     QFrame *dropBorder;   // blue frame drawn above everything while a drag hovers (hidden otherwise)
 };
