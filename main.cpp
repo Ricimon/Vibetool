@@ -26,10 +26,20 @@ int main(int argc, char *argv[])
     window.setWindowTitle("Vibetool");  // text in the title bar
     window.resize(400, 300);            // starting size; user can resize freely
 
-    // The window shows one page at a time. Home is added first, and every
-    // sub-page's top-left button goes back to it.
+    // The window has two rows: a back-button row, and the pages beneath it. A page
+    // never renders in the back-button's row. Home is added first; every sub-page's
+    // row gets the "Home" button that goes back to it.
+    QWidget *topBar = new QWidget(&window);
+    QHBoxLayout *topBarLayout = new QHBoxLayout(topBar);
+    topBarLayout->setContentsMargins(0, 0, 0, 0);
+    QPushButton *backBtn = new QPushButton("Home", topBar);
+    topBarLayout->addWidget(backBtn);
+    topBarLayout->addStretch();   // the stretch pushes the button to the left edge
+
     QStackedWidget *pages = new QStackedWidget(&window);
     QVBoxLayout *winLayout = new QVBoxLayout(&window);
+    winLayout->setContentsMargins(0, 0, 0, 0);
+    winLayout->addWidget(topBar);   // back-button row (hidden while Home is shown)
     winLayout->addWidget(pages);
 
     // ----------------------------- home -----------------------------
@@ -53,13 +63,22 @@ int main(int argc, char *argv[])
 
     pages->addWidget(home);
 
-    // The sub-page lives in the image_converter/ folder. Its constructor takes one
-    // callback: what "go back to Home" must do.
-    ImageConverterPage *converterPage = new ImageConverterPage(
-        [pages, home]() { pages->setCurrentWidget(home); });
+    // The sub-page lives in the image_converter/ folder.
+    ImageConverterPage *converterPage = new ImageConverterPage();
 
     QObject::connect(converterBtn, &QPushButton::clicked, [pages, converterPage]() {
         pages->setCurrentWidget(converterPage);
+    });
+
+    QObject::connect(backBtn, &QPushButton::clicked, [pages, home]() {
+        pages->setCurrentWidget(home);
+    });
+
+    // The back-button row exists exactly while a sub-page is shown: showing/hiding
+    // topBar both draws the button and gives/takes its row (the layout reflows).
+    topBar->hide();   // Home is the initial page: no back-button row
+    QObject::connect(pages, &QStackedWidget::currentChanged, [pages, home, topBar](int) {
+        topBar->setVisible(pages->currentWidget() != home);
     });
 
     pages->addWidget(converterPage);
