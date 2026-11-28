@@ -7,6 +7,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QPixmap>
 #include <QResizeEvent>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -14,7 +15,7 @@
 // Placeholder sub-page: just the centered title + path box. Navigation
 // (the "Home" button) is owned by main.cpp, which renders it above the pages.
 ImageConverterPage::ImageConverterPage(QWidget *parent)
-    : QWidget(parent), pathEdit(nullptr), dropBorder(nullptr)
+    : QWidget(parent), pathEdit(nullptr), preview(nullptr), dropBorder(nullptr)
 {
     setAcceptDrops(true);   // register this widget as a drop target (otherwise no drags are ever offered to it)
     QLabel *content = new QLabel("Image converter", this);
@@ -25,9 +26,18 @@ ImageConverterPage::ImageConverterPage(QWidget *parent)
     pathEdit = new QLineEdit(this);
     pathEdit->setPlaceholderText("Drag a file here");
 
+    // Preview of the dropped image; empty until a drop succeeds in loading one.
+    preview = new QLabel(this);
+    preview->setAlignment(Qt::AlignCenter);
+
+    // Keep the preview in sync with the box no matter what changes it: typing,
+    // pasting, or a drop (a drop just sets the text, which fires this too).
+    QObject::connect(pathEdit, &QLineEdit::textChanged, this, [this]() { updatePreview(); });
+
     QVBoxLayout *center = new QVBoxLayout();
     center->addWidget(content);
     center->addWidget(pathEdit);
+    center->addWidget(preview);   // beneath the path box, per layout order
 
     QVBoxLayout *layout = new QVBoxLayout(this);
     layout->addLayout(center);      // ...the title + path box (fixed height)...
@@ -52,6 +62,17 @@ QString ImageConverterPage::filePath() const
     return pathEdit->text();
 }
 
+// Load whatever image the path box currently names into the preview label;
+// clear the preview if there is no file, or it does not decode as an image.
+void ImageConverterPage::updatePreview() const
+{
+    QPixmap image(pathEdit->text());
+    if (image.isNull())
+        preview->clear();
+    else
+        preview->setPixmap(image.scaled(QSize(380, 200), Qt::KeepAspectRatio));
+}
+
 // A drag hovers over the page: accept it if it carries file URLs,
 // and show the blue border for as long as the hover lasts.
 void ImageConverterPage::dragEnterEvent(QDragEnterEvent *event)
@@ -68,7 +89,8 @@ void ImageConverterPage::dragLeaveEvent(QDragLeaveEvent *)
     dropBorder->hide();
 }
 
-// The drag ended on the page: take the first file's path into the box.
+// The drag ended on the page: take the first file's path into the box. Setting
+// the text is enough — textChanged keeps the preview in sync (updatePreview).
 void ImageConverterPage::dropEvent(QDropEvent *event)
 {
     const QList<QUrl> urls = event->mimeData()->urls();
