@@ -10,8 +10,14 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
 
-qt_add_executable(vibetool WIN32 main.cpp qt_utils.cpp image_converter/image_converter.cpp)      # no console window
-qt_add_executable(vibetool-debug main.cpp qt_utils.cpp image_converter/image_converter.cpp)     # console: qDebug() output goes there
+# Every source file, declared once — both exes are built from the same list.
+set(SOURCES
+    main.cpp
+    qt_utils.cpp
+    image_converter/image_converter.cpp)
+
+qt_add_executable(vibetool WIN32 ${SOURCES})      # no console window
+qt_add_executable(vibetool-debug ${SOURCES})     # console: qDebug() output goes there
 
 target_link_libraries(vibetool PRIVATE Qt6::Widgets)
 target_link_libraries(vibetool-debug PRIVATE Qt6::Widgets)
