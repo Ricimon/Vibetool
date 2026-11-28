@@ -2,12 +2,12 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Run target",
+            "name": "vibetool-debug (console)",
             "type": "cppdbg",
             "request": "launch",
-            "preLaunchTask": "qt-build (Qt6)",
-            "program": "${command:cmake.launchTargetPath}",
-            "cwd": "${workspaceFolder}/build"
+            "preLaunchTask": "build debug",
+            "program": "${workspaceFolder}/build/bin/vibetool-debug.exe",
+            "cwd": "${workspaceFolder}"
         }
     ]
 }
