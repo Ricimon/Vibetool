@@ -10,8 +10,8 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
 
-qt_add_executable(vibetool WIN32 main.cpp)      # no console window
-qt_add_executable(vibetool-debug main.cpp)     # console: qDebug() output goes there
+qt_add_executable(vibetool WIN32 main.cpp qt_utils.cpp)      # no console window
+qt_add_executable(vibetool-debug main.cpp qt_utils.cpp)     # console: qDebug() output goes there
 
 target_link_libraries(vibetool PRIVATE Qt6::Widgets)
 target_link_libraries(vibetool-debug PRIVATE Qt6::Widgets)
