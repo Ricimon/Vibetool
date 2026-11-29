@@ -1,0 +1,3 @@
+// Windows application icon: Explorer, taskbar, and the running window's
+// title bar all read this from the exe (compiled in by windres at build).
+1 ICON "icon.ico"

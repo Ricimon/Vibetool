@@ -24,6 +24,12 @@ set(SOURCES
     image_converter/image_decode.cpp
     icons.qrc)   # Qt resource file: assets embedded into the exe (icon.ico)
 
+# Windows: the .rc is a resource script compiled into each exe (its icon).
+# windres from your MinGW handles it; there is nothing to link separately.
+if(WIN32)
+    list(APPEND SOURCES icon.rc)
+endif()
+
 qt_add_executable(vibetool WIN32 ${SOURCES})      # no console window
 qt_add_executable(vibetool-debug ${SOURCES})     # console: qDebug() output goes there
 
