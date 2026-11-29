@@ -85,6 +85,21 @@ int main(int argc, char *argv[])
 
     pages->addWidget(converterPage);
 
+    // Draggable contents: Qt routes a mouse press to the deepest visible child,
+    // so an empty area lands on the widget that covers it (labels are made
+    // transparent to the mouse so they don't stop it there). A press landing on
+    // the back-button bar, a page, or the window itself therefore starts a drag;
+    // interactive children (buttons, path box) get their own presses first and
+    // can never start one.
+    for (QLabel *label : window.findChildren<QLabel *>())
+        label->setAttribute(Qt::WA_TransparentForMouseEvents);
+
+    auto *windowDrag = new WindowDrag(&window);   // parented: cleaned up with the window
+    topBar->installEventFilter(windowDrag);
+    home->installEventFilter(windowDrag);
+    converterPage->installEventFilter(windowDrag);
+    window.installEventFilter(windowDrag);
+
     window.show();             // create the OS window and map it on screen
     return app.exec();        // start the event loop: block until a window closes
 }

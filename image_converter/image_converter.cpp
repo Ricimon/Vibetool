@@ -45,7 +45,7 @@ ImageConverterPage::ImageConverterPage(QWidget *parent)
     QObject::connect(pathEdit, &QLineEdit::textChanged, this, [this]() { updatePreview(); });
 
     // Save as PNG, beneath the preview: writes <same name>.png next to the input
-    // file. "Saved as JPG" sits to its right and writes the preview image
+    // file. "Save as JPG" sits to its right and writes the preview image
     // (at preview size) as <same name>.jpg. The error line under both shows
     // only on a conflict.
     saveButton = new QPushButton("Save as PNG", this);

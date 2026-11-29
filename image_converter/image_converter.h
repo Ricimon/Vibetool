@@ -41,7 +41,7 @@ private:
     QFrame *dropBorder;   // blue frame drawn above everything while a drag hovers (hidden otherwise)
 
     QPushButton *saveButton;      // "Save as PNG", beneath the preview
-    QPushButton *saveJpgButton;   // "Saved as JPG", to its right
+    QPushButton *saveJpgButton;   // "Save as JPG", to its right
     QLabel *saveError;            // red error line beneath the buttons (hidden unless there is one)
     QImage currentImage;      // what the box names, decoded at full size (null until a load succeeds)
 };

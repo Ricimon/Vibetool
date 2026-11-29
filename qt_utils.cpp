@@ -1,7 +1,9 @@
 #include "qt_utils.h"
 
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QWidget>
 
@@ -19,4 +21,36 @@ QPushButton *createQPushButtonWithWordWrap(QWidget *parent, const QString &text)
     layout->addWidget(label, 0, Qt::AlignCenter);
 
     return btn;
+}
+
+WindowDrag::WindowDrag(QObject *parent) : QObject(parent) {}
+
+bool WindowDrag::eventFilter(QObject *watched, QEvent *event)
+{
+    const QWidget *host = qobject_cast<const QWidget *>(watched);
+    switch (event->type()) {
+    case QEvent::MouseButtonPress: {
+        const auto *mouse = static_cast<const QMouseEvent *>(event);
+        if (mouse->button() == Qt::LeftButton) {
+            dragging = true;
+            grabOffset = mouse->globalPosition().toPoint() - host->window()->pos();
+        }
+        break;
+    }
+    case QEvent::MouseMove: {
+        const auto *mouse = static_cast<const QMouseEvent *>(event);
+        if (dragging && (mouse->buttons() & Qt::LeftButton))
+            host->window()->move(mouse->globalPosition().toPoint() - grabOffset);   // keep the grab point under the cursor
+        break;
+    }
+    case QEvent::MouseButtonRelease: {
+        const auto *mouse = static_cast<const QMouseEvent *>(event);
+        if (mouse->button() == Qt::LeftButton)
+            dragging = false;
+        break;
+    }
+    default:
+        break;
+    }
+    return false;   // never consume the event
 }
