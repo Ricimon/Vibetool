@@ -12,10 +12,11 @@
                 "_UNICODE"
             ],
             "windowsSdkVersion": "10.0.28000.0",
-            "compilerPath": "cl.exe",
+            "compilerPath": "g++.exe",
             "cStandard": "c17",
             "cppStandard": "c++17",
-            "intelliSenseMode": "windows-msvc-x64"
+            "intelliSenseMode": "windows-gcc-x64",
+            "compileCommands": "${workspaceFolder}/build/compile_commands.json"
         }
     ],
     "version": 4
