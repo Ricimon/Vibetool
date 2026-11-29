@@ -30,11 +30,10 @@ QImage decodeWebP(const QString &path)
     if (!rgba)
         return {};
 
-    // WebP's RGBA rows come bottom-up; QImage rows are top-down.
     QImage image(width, height, QImage::Format_RGBA8888);
     const auto rowBytes = size_t(width) * 4;
-    for (int y = 0; y < height; ++y)   // last file row -> first image row
-        std::memcpy(image.scanLine(y), rgba + size_t(height - 1 - y) * rowBytes, rowBytes);
+    for (int y = 0; y < height; ++y)
+        std::memcpy(image.scanLine(y), rgba + size_t(y) * rowBytes, rowBytes);
 
     WebPFree(rgba);
     return image;
