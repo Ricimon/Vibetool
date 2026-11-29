@@ -34,12 +34,14 @@ protected:
 private:
     void updatePreview();          // load whatever image the box names (or clear, if none)
     void saveAsPng();             // save the loaded image next to its input file
+    void saveAsJpg();             // save the preview image next to its input file
 
     QLineEdit *pathEdit;
     QLabel *preview;      // image preview, shown beneath the path box after a drop
     QFrame *dropBorder;   // blue frame drawn above everything while a drag hovers (hidden otherwise)
 
-    QPushButton *saveButton;   // "Save as PNG", beneath the preview
-    QLabel *saveError;         // red error line beneath the button (hidden unless there is one)
+    QPushButton *saveButton;      // "Save as PNG", beneath the preview
+    QPushButton *saveJpgButton;   // "Saved as JPG", to its right
+    QLabel *saveError;            // red error line beneath the buttons (hidden unless there is one)
     QImage currentImage;      // what the box names, decoded at full size (null until a load succeeds)
 };

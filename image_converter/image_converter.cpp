@@ -4,6 +4,7 @@
 #include <QDragEnterEvent>
 #include <QDragLeaveEvent>
 #include <QDropEvent>
+#include <QHBoxLayout>
 #include <QDir>
 #include <QFileInfo>
 #include <QFrame>
@@ -23,7 +24,7 @@ const int previewHeight = 200;
 // (the "Home" button) is owned by main.cpp, which renders it above the pages.
 ImageConverterPage::ImageConverterPage(QWidget *parent)
     : QWidget(parent), pathEdit(nullptr), preview(nullptr), dropBorder(nullptr),
-      saveButton(nullptr), saveError(nullptr)
+      saveButton(nullptr), saveJpgButton(nullptr), saveError(nullptr)
 {
     setAcceptDrops(true);   // register this widget as a drop target (otherwise no drags are ever offered to it)
     QLabel *content = new QLabel("Image converter", this);
@@ -44,20 +45,30 @@ ImageConverterPage::ImageConverterPage(QWidget *parent)
     QObject::connect(pathEdit, &QLineEdit::textChanged, this, [this]() { updatePreview(); });
 
     // Save as PNG, beneath the preview: writes <same name>.png next to the input
-    // file. The error line sits under the button and shows only on a conflict.
+    // file. "Saved as JPG" sits to its right and writes the preview image
+    // (at preview size) as <same name>.jpg. The error line under both shows
+    // only on a conflict.
     saveButton = new QPushButton("Save as PNG", this);
     QObject::connect(saveButton, &QPushButton::clicked, this, [this]() { saveAsPng(); });
     saveButton->setEnabled(false);   // grayed out until an image is loaded
+    saveJpgButton = new QPushButton("Save as JPG", this);
+    QObject::connect(saveJpgButton, &QPushButton::clicked, this, [this]() { saveAsJpg(); });
+    saveJpgButton->setEnabled(false);
     saveError = new QLabel(this);
+    saveError->setText("File already exists");
     saveError->setStyleSheet("color: red;");
     saveError->hide();
+
+    QHBoxLayout *saveRow = new QHBoxLayout();
+    saveRow->addWidget(saveButton);
+    saveRow->addWidget(saveJpgButton);
 
     QVBoxLayout *center = new QVBoxLayout();
     center->addWidget(content);
     center->addWidget(pathEdit);
     center->addWidget(preview);    // beneath the path box, per layout order
-    center->addWidget(saveButton); // beneath the preview
-    center->addWidget(saveError);  // beneath the button (hidden unless it has text)
+    center->addLayout(saveRow);    // beneath the preview: PNG button, JPG to its right
+    center->addWidget(saveError);  // beneath the buttons (hidden unless it has text)
 
     QVBoxLayout *layout = new QVBoxLayout(this);
     layout->addLayout(center);      // ...the title + path box (fixed height)...
@@ -101,7 +112,9 @@ void ImageConverterPage::updatePreview()
         currentImage = image.toImage();   // full-size original, for "Save as PNG"
         preview->setPixmap(image.scaled(QSize(previewWidth, previewHeight), Qt::KeepAspectRatio));
     }
-    saveButton->setEnabled(!currentImage.isNull());   // only clickable while an image is loaded
+    const bool loaded = !currentImage.isNull();   // only clickable while an image is loaded
+    saveButton->setEnabled(loaded);
+    saveJpgButton->setEnabled(loaded);
     saveError->hide();   // a freshly named file can't be an overwrite yet
 }
 
@@ -115,12 +128,31 @@ void ImageConverterPage::saveAsPng()
     const QFileInfo info(pathEdit->text());
     const QString target = QDir(info.absolutePath()).filePath(info.completeBaseName() + ".png");
     if (QFileInfo::exists(target)) {
-        saveError->setText("File already exists");
         saveError->show();
         return;
     }
 
     currentImage.save(target, "PNG");
+    saveError->hide();   // this file saved fine; a stale conflict line would mislead
+}
+
+// Save the preview image — exactly what the preview box shows, at its size — as
+// <same name>.jpg in the input file's directory; if that .jpg already exists,
+// say so under the buttons (no overwrite).
+void ImageConverterPage::saveAsJpg()
+{
+    if (currentImage.isNull())
+        return;   // nothing loaded: no preview to save
+
+    const QFileInfo info(pathEdit->text());
+    const QString target = QDir(info.absolutePath()).filePath(info.completeBaseName() + ".jpg");
+    if (QFileInfo::exists(target)) {
+        saveError->show();
+        return;
+    }
+
+    preview->pixmap().toImage().save(target, "JPG");
+    saveError->hide();   // this file saved fine; a stale conflict line would mislead
 }
 
 // A drag hovers over the page: accept it if it carries file URLs,
