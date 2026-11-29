@@ -4,10 +4,13 @@
 #include <QDragEnterEvent>
 #include <QDragLeaveEvent>
 #include <QDropEvent>
+#include <QDir>
+#include <QFileInfo>
 #include <QFrame>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QPushButton>
 #include <QPixmap>
 #include <QResizeEvent>
 #include <QVBoxLayout>
@@ -16,7 +19,8 @@
 // Placeholder sub-page: just the centered title + path box. Navigation
 // (the "Home" button) is owned by main.cpp, which renders it above the pages.
 ImageConverterPage::ImageConverterPage(QWidget *parent)
-    : QWidget(parent), pathEdit(nullptr), preview(nullptr), dropBorder(nullptr)
+    : QWidget(parent), pathEdit(nullptr), preview(nullptr), dropBorder(nullptr),
+      saveButton(nullptr), saveError(nullptr)
 {
     setAcceptDrops(true);   // register this widget as a drop target (otherwise no drags are ever offered to it)
     QLabel *content = new QLabel("Image converter", this);
@@ -35,10 +39,21 @@ ImageConverterPage::ImageConverterPage(QWidget *parent)
     // pasting, or a drop (a drop just sets the text, which fires this too).
     QObject::connect(pathEdit, &QLineEdit::textChanged, this, [this]() { updatePreview(); });
 
+    // Save as PNG, beneath the preview: writes <same name>.png next to the input
+    // file. The error line sits under the button and shows only on a conflict.
+    saveButton = new QPushButton("Save as PNG", this);
+    QObject::connect(saveButton, &QPushButton::clicked, this, [this]() { saveAsPng(); });
+    saveButton->setEnabled(false);   // grayed out until an image is loaded
+    saveError = new QLabel(this);
+    saveError->setStyleSheet("color: red;");
+    saveError->hide();
+
     QVBoxLayout *center = new QVBoxLayout();
     center->addWidget(content);
     center->addWidget(pathEdit);
-    center->addWidget(preview);   // beneath the path box, per layout order
+    center->addWidget(preview);    // beneath the path box, per layout order
+    center->addWidget(saveButton); // beneath the preview
+    center->addWidget(saveError);  // beneath the button (hidden unless it has text)
 
     QVBoxLayout *layout = new QVBoxLayout(this);
     layout->addLayout(center);      // ...the title + path box (fixed height)...
@@ -65,7 +80,7 @@ QString ImageConverterPage::filePath() const
 
 // Load whatever image the path box currently names into the preview label;
 // clear the preview if there is no file, or it does not decode as an image.
-void ImageConverterPage::updatePreview() const
+void ImageConverterPage::updatePreview()
 {
     const QString path = pathEdit->text();
     QPixmap image(path);   // Qt opens what its installation can (PNG, JPG, ...)
@@ -74,10 +89,34 @@ void ImageConverterPage::updatePreview() const
         if (!foreign.isNull())
             image = QPixmap::fromImage(foreign);
     }
-    if (image.isNull())
+    if (image.isNull()) {
         preview->clear();
-    else
+        currentImage = QImage();
+    }
+    else {
+        currentImage = image.toImage();   // full-size original, for "Save as PNG"
         preview->setPixmap(image.scaled(QSize(380, 200), Qt::KeepAspectRatio));
+    }
+    saveButton->setEnabled(!currentImage.isNull());   // only clickable while an image is loaded
+    saveError->hide();   // a freshly named file can't be an overwrite yet
+}
+
+// Save the loaded image at its own size as <same name>.png in the input file's
+// directory; if that .png already exists, say so under the button (no overwrite).
+void ImageConverterPage::saveAsPng()
+{
+    if (currentImage.isNull())
+        return;   // nothing loaded: nothing to save
+
+    const QFileInfo info(pathEdit->text());
+    const QString target = QDir(info.absolutePath()).filePath(info.completeBaseName() + ".png");
+    if (QFileInfo::exists(target)) {
+        saveError->setText("File already exists");
+        saveError->show();
+        return;
+    }
+
+    currentImage.save(target, "PNG");
 }
 
 // A drag hovers over the page: accept it if it carries file URLs,

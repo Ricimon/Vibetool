@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QImage>
 #include <QString>
 #include <QWidget>
 
@@ -9,6 +10,7 @@ class QDropEvent;
 class QFrame;
 class QLabel;
 class QLineEdit;
+class QPushButton;
 class QResizeEvent;
 
 // The image converter sub-page. A path box sits in the middle of the page;
@@ -30,9 +32,14 @@ protected:
     void resizeEvent(QResizeEvent *event) override;         // keep the border frame full-size
 
 private:
-    void updatePreview() const;   // load whatever image the box names (or clear, if none)
+    void updatePreview();          // load whatever image the box names (or clear, if none)
+    void saveAsPng();             // save the loaded image next to its input file
 
     QLineEdit *pathEdit;
     QLabel *preview;      // image preview, shown beneath the path box after a drop
     QFrame *dropBorder;   // blue frame drawn above everything while a drag hovers (hidden otherwise)
+
+    QPushButton *saveButton;   // "Save as PNG", beneath the preview
+    QLabel *saveError;         // red error line beneath the button (hidden unless there is one)
+    QImage currentImage;      // what the box names, decoded at full size (null until a load succeeds)
 };
