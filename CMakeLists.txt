@@ -33,40 +33,32 @@ target_link_libraries(vibetool-debug PRIVATE Qt6::Widgets)
 #   libs/libavif  v0.11.1  github.com/AOMediaCodec/libavif   — AVIF decoder, uses aom
 #   libs/libwebp  v1.2.4   github.com/webmproject/libwebp    — WebP decoder
 # Fetch on a fresh checkout with: git submodule update --init --recursive
-# They build static and are linked into the exe: no .so/.dll of ours to
-# install, ship, or copy next to the binary — only Qt's own libraries stay
-# dynamic. aom's build generates its constant tables, so Perl is required
-# (Linux: perl-base; Windows: any, e.g. winget install ActiveState.Perl).
+# They are static, linked into the exe — no .so/.dll of ours to install, ship,
+# or copy next to the binary; only Qt's own libraries stay dynamic. They are
+# built by deps/ (its own CMake project + build directory), because aom's
+# CMake rewrites its generated headers on every configure: in this project,
+# that would rebuild the whole decoder stack on every app re-configure.
+set(DEPS_BUILD ${CMAKE_CURRENT_SOURCE_DIR}/libs/build)
+if(NOT EXISTS ${DEPS_BUILD}/libs/aom/libaom.a
+   OR NOT EXISTS ${DEPS_BUILD}/libs/libavif/libavif.a
+   OR NOT EXISTS ${DEPS_BUILD}/libs/libwebp/libwebp.a)
+    message(FATAL_ERROR "Decoder libs not built yet: run the 'build decoder libs' task (libs/ -> libs/build/) first.")
+endif()
 
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)    # static everything above
-# aom: plain-C build — no assembler (nasm/yasm) needed, so no extra toolchain.
-# generic x86-64 code is plenty for decoding preview-sized frames.
-set(AOM_TARGET_CPU "generic" CACHE STRING "" FORCE)
-set(ENABLE_TESTS 0 CACHE BOOL "" FORCE)           # aom: no gtest/examples/tools
-set(ENABLE_EXAMPLES 0 CACHE BOOL "" FORCE)
-set(ENABLE_TOOLS 0 CACHE BOOL "" FORCE)
+add_library(aom STATIC IMPORTED)
+set_target_properties(aom PROPERTIES IMPORTED_LOCATION ${DEPS_BUILD}/libs/aom/libaom.a)
 
-# aom's build system force-rewrites the global CMAKE_*_FLAGS variables; save
-# and restore them so it can't leak into our targets.
-set(_keep_CMAKE_C_FLAGS "${CMAKE_C_FLAGS}")
-set(_keep_CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+add_library(avif STATIC IMPORTED)
+set_target_properties(avif PROPERTIES
+    IMPORTED_LOCATION ${DEPS_BUILD}/libs/libavif/libavif.a
+    INTERFACE_INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/libs/libavif/include)
 
-add_subdirectory(libs/aom)      # target `aom`
-set(CMAKE_C_FLAGS "${_keep_CMAKE_C_FLAGS}" CACHE STRING "" FORCE)
-set(CMAKE_CXX_FLAGS "${_keep_CMAKE_CXX_FLAGS}" CACHE STRING "" FORCE)
-
-set(AOM_LIBRARIES aom)          # libavif links that target (no find_package)
-include_directories(${CMAKE_CURRENT_SOURCE_DIR}/libs/aom)   # <aom/...> for libavif's glue
-
-set(AVIF_CODEC_AOM ON CACHE BOOL "" FORCE)         # decode AV1 through aom
-set(AVIF_ENABLE_WERROR OFF CACHE BOOL "" FORCE)    # don't fail on fresh-machine compiler warnings
-add_subdirectory(libs/libavif)  # target `avif`
-add_subdirectory(libs/libwebp)  # target `webp`
-
-include_directories(${CMAKE_CURRENT_SOURCE_DIR}/libs/libavif/include
-                    ${CMAKE_CURRENT_SOURCE_DIR}/libs/libwebp/src)
+add_library(webp STATIC IMPORTED)
+set_target_properties(webp PROPERTIES
+    IMPORTED_LOCATION ${DEPS_BUILD}/libs/libwebp/libwebp.a
+    INTERFACE_INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/libs/libwebp/src)
 
 foreach(target vibetool vibetool-debug)
     target_compile_definitions(${target} PRIVATE WEBP_SUPPORT AVIF_SUPPORT)
-    target_link_libraries(${target} PRIVATE avif webp)   # aom propagates via avif
+    target_link_libraries(${target} PRIVATE avif webp aom)   # static: avif needs aom's symbols after it
 endforeach()

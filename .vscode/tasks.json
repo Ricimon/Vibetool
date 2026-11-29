@@ -1,6 +1,14 @@
 {
     // Build & deploy tasks for the Qt "Hello, World!" project.
     //
+    // Run "configure" only after CMakeLists.txt changes — for app-code edits
+    // just build (it is fully incremental).
+    // The decoder libs live in their own project (libs/, the CMakeLists there)
+    // and build directory (libs/build): aom's CMake rewrites generated
+    // headers on every configure, so they are built separately. Run
+    // "build decoder libs" only when the libs/ submodules change — never for
+    // app-code edits.
+    //
     // Qt's CMake integration (find_package(Qt6) on Windows) already wires a
     // windeployqt POST_BUILD step, so `cmake --build` normally copies the Qt
     // DLLs next to the exe by itself. That lookup happens at *configure* time
@@ -11,10 +19,46 @@
     "version": "2.0.0",
     "tasks": [
         {
+            "label": "configure decoder libs",
+            "type": "shell",
+            "command": "cmake",
+            "args": [
+                "-G",
+                "Ninja",
+                "-S",
+                "${workspaceFolder}/libs",
+                "-B",
+                "${workspaceFolder}/libs/build"
+            ],
+            "problemMatcher": []
+        },
+        {
+            "label": "build decoder libs",
+            "type": "shell",
+            "command": "cmake",
+            "args": [
+                "--build",
+                "${workspaceFolder}/libs/build",
+                "--config",
+                "Release"
+            ],
+            "dependsOn": [
+                "configure decoder libs"
+            ],
+            "problemMatcher": [
+                "$msCompile"
+            ],
+            "presentation": {
+                "reveal": "always"
+            }
+        },
+        {
             "label": "configure",
             "type": "shell",
             "command": "cmake",
             "args": [
+                "-G",
+                "Ninja",
                 "-S",
                 "${workspaceFolder}",
                 "-B",
