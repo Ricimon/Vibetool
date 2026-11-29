@@ -16,6 +16,9 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+const int previewWidth = 380;
+const int previewHeight = 200;
+
 // Placeholder sub-page: just the centered title + path box. Navigation
 // (the "Home" button) is owned by main.cpp, which renders it above the pages.
 ImageConverterPage::ImageConverterPage(QWidget *parent)
@@ -34,6 +37,7 @@ ImageConverterPage::ImageConverterPage(QWidget *parent)
     // Preview of the dropped image; empty until a drop succeeds in loading one.
     preview = new QLabel(this);
     preview->setAlignment(Qt::AlignCenter);
+    preview->setFixedSize(QSize(previewWidth, previewHeight));
 
     // Keep the preview in sync with the box no matter what changes it: typing,
     // pasting, or a drop (a drop just sets the text, which fires this too).
@@ -95,7 +99,7 @@ void ImageConverterPage::updatePreview()
     }
     else {
         currentImage = image.toImage();   // full-size original, for "Save as PNG"
-        preview->setPixmap(image.scaled(QSize(380, 200), Qt::KeepAspectRatio));
+        preview->setPixmap(image.scaled(QSize(previewWidth, previewHeight), Qt::KeepAspectRatio));
     }
     saveButton->setEnabled(!currentImage.isNull());   // only clickable while an image is loaded
     saveError->hide();   // a freshly named file can't be an overwrite yet

@@ -38,7 +38,11 @@ target_link_libraries(vibetool-debug PRIVATE Qt6::Widgets)
 # built by deps/ (its own CMake project + build directory), because aom's
 # CMake rewrites its generated headers on every configure: in this project,
 # that would rebuild the whole decoder stack on every app re-configure.
-set(DEPS_BUILD ${CMAKE_CURRENT_SOURCE_DIR}/libs/build)
+# The libs/ project's build directory. Default: libs/build next to the sources.
+# Override (-DDEPS_BUILD=...) when this workspace is shared between machines —
+# each machine must use its own directory, because the archives in there are
+# built by exactly one toolchain at a time.
+set(DEPS_BUILD "${CMAKE_CURRENT_SOURCE_DIR}/libs/build" CACHE PATH "decoder libs build directory")
 if(NOT EXISTS ${DEPS_BUILD}/libs/aom/libaom.a
    OR NOT EXISTS ${DEPS_BUILD}/libs/libavif/libavif.a
    OR NOT EXISTS ${DEPS_BUILD}/libs/libwebp/libwebp.a)
