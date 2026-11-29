@@ -11,6 +11,7 @@ set(CMAKE_CXX_STANDARD 17)
 # its "#if defined(...)" highlighting and intellisense depend on it.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_AUTOMOC ON)   # run moc for Q_OBJECT classes (e.g. ImageConverterPage)
+set(CMAKE_AUTORCC ON)   # needed for window/taskbar icon
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
@@ -20,7 +21,8 @@ set(SOURCES
     main.cpp
     qt_utils.cpp
     image_converter/image_converter.cpp
-    image_converter/image_decode.cpp)
+    image_converter/image_decode.cpp
+    icons.qrc)   # Qt resource file: assets embedded into the exe (icon.ico)
 
 qt_add_executable(vibetool WIN32 ${SOURCES})      # no console window
 qt_add_executable(vibetool-debug ${SOURCES})     # console: qDebug() output goes there

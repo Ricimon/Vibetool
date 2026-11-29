@@ -8,6 +8,7 @@
 
 #include <QApplication>   // the application object (event dispatch, app-wide settings)
 #include <QDebug>         // qDebug() — Qt's logging facility, writes to the console
+#include <QIcon>          // an icon in multiple sizes, loadable from resources
 #include <QHBoxLayout>    // a layout that places widgets in a horizontal row
 #include <QLabel>         // a widget that displays text
 #include <QPushButton>    // a clickable button widget
@@ -21,6 +22,12 @@
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
+
+    // Window icon (title bar + taskbar button), all platforms: the copy of
+    // the icon embedded by icons.qrc. The Windows build additionally compiles
+    // icon.ico into the exe itself (icon.rc) — that one is what Explorer and
+    // file dialogs show.
+    app.setWindowIcon(QIcon(":/icon.ico"));
 
     QWidget window;
     window.setWindowTitle("Vibetool");  // text in the title bar
