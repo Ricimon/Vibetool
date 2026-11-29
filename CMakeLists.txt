@@ -6,6 +6,10 @@ cmake_minimum_required(VERSION 3.21)
 project(vibetool LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
+# Always export a compile database (build/compile_commands.json): VSCode's
+# C/C++ extension reads it for per-file -D defines (WEBP_SUPPORT & co.), so
+# its "#if defined(...)" highlighting and intellisense depend on it.
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_AUTOMOC ON)   # run moc for Q_OBJECT classes (e.g. ImageConverterPage)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
