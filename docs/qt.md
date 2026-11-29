@@ -5,36 +5,19 @@ two-purpose CMake file. Everything the Win32 version did by hand (register a
 class, pump messages, reposition on resize) is done for you by three Qt classes:
 `QWidget`, `QLabel`, and one layout.
 
-## Files
+## Build (fresh machine, Linux or Windows)
 
-| File                    | What it is                                  |
-| ----------------------- | ------------------------------------------ |
-| `main.cpp`              | The whole program, commented line by line |
-| `CMakeLists.txt`        | Find Qt6, build the `hello` executable    |
-| `build/hello`           | Already built here (cross-built on Linux; see bottom) |
-| `hello_run.png`         | Screenshot: window at 400x300             |
-| `hello_run_resized.png` | Screenshot: same window resized to 900x600 — text still centered |
+Needs: Qt6, CMake, a C/C++ compiler, and Perl — Perl is only used by
+`libs/aom` to generate its constant tables (Windows: `winget install ActiveState.Perl`).
 
-## Run it (on Windows)
+    git clone <this repo> qt && cd qt
+    git submodule update --init --recursive
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+    cmake --build build
 
-Make sure Qt 6 and CMake are installed and on your PATH, then in this folder:
-
-```bat
-cmake -B build -DCMAKE_PREFIX_PATH=C:\Qt\<qt6-root>
-cmake --build build --config Release
-:: (Qt's CMake integration usually copies the DLLs itself as a post-build
-::  step; if they are missing next to the exe, run this once. With -G Ninja
-::  the exe is at build\hello.exe instead of build\Release\hello.exe.)
-C:\Qt\<qt6-root>\msvc2022_64\bin\windeployqt.exe build\Release\hello.exe
-build\Release\hello.exe
-```
-
-(Official Qt installer, or `scoop install qt`. The `CMAKE_PREFIX_PATH` is the
-folder that contains your Qt version, e.g. `C:\Qt\6.9.0\msvc2022_64`.)
-
-Drag an edge: the window resizes and the text stays centered — you never write
-a single line of resize code. Click X (the window manager draws it): the
-process exits.
+The WebP/AVIF decoders are built from the submodules in `libs/` and linked
+statically into the exe — nothing to install or copy next to the binary; only
+Qt's own libraries stay dynamic.
 
 ## Why the code looks the way it does
 
@@ -63,43 +46,3 @@ Compared to `../simple_windows_window`, one-to-one:
 | `GetMessage` loop            | `app.exec()`          |
 | `WM_SIZE` handling           | the layout system     |
 | `-mwindows` / subsystem      | `WIN32` in `qt_add_executable` |
-
-## Suggested next exercises (in order)
-
-1. Change the title, the start size, the font size of the label.
-2. Add a second `QLabel` below the first (the layout takes care of it).
-3. Add a `QPushButton`; connect its `clicked` signal to a lambda that changes
-   the label's text (`QObject::connect(...)` — the Qt replacement for
-   callbacks). That's ~10 lines in the same file.
-4. Make the background blue with one line of CSS:
-   `window.setStyleSheet("background: #223;");`
-
-## Cross-building in this Linux container (how `build/hello` was made)
-
-The container has no system Qt, so Qt 6.4.2 was extracted from the official
-Debian bookworm `.deb` packages into `~/.local/qt6` (headers under
-`usr/include`, libraries + CMake config under `usr/lib/x86_64-linux-gnu`), and
-built with the Miniforge toolchain in `~/.local/miniforge3` (cmake, ninja,
-g++). A container-local CMake toolchain file (`/tmp/qt-toolchain.cmake`) adds
-`--allow-shlib-undefined`, because this environment's linker is stricter than
-a normal distro's about Qt's own shared libraries.
-
-```sh
-source ~/.local/env.sh
-export PATH="$HOME/.local/miniforge3/bin:$PATH"
-Q=~/.local/qt6; P=$Q/usr/lib/x86_64-linux-gnu
-DIRS="-DQt6_DIR=$P/cmake/Qt6"
-for t in Core Gui Widgets DBus; do DIRS="$DIRS -DQt6${t}Tools_DIR=$P/cmake/Qt6${t}Tools"; done
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release $DIRS \
-  -DCMAKE_TOOLCHAIN_FILE=/tmp/qt-toolchain.cmake
-cmake --build build
-# run it headless:
-export DISPLAY=:99 LD_LIBRARY_PATH="$P:$Q/lib/x86_64-linux-gnu" \
-  QT_QPA_PLATFORM=xcb QT_PLUGIN_PATH=$P/qt6/plugins \
-  FONTCONFIG_FILE=~/.local/chromium/fonts.conf
-./build/hello
-```
-
-The exe links against the extracted prefix; on a normal machine (Windows or
-Linux with Qt installed) plain `cmake -B build && cmake --build build` is all
-you need.

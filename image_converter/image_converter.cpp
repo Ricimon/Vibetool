@@ -1,4 +1,5 @@
 #include "image_converter.h"
+#include "image_decode.h"
 
 #include <QDragEnterEvent>
 #include <QDragLeaveEvent>
@@ -66,7 +67,13 @@ QString ImageConverterPage::filePath() const
 // clear the preview if there is no file, or it does not decode as an image.
 void ImageConverterPage::updatePreview() const
 {
-    QPixmap image(pathEdit->text());
+    const QString path = pathEdit->text();
+    QPixmap image(path);   // Qt opens what its installation can (PNG, JPG, ...)
+    if (image.isNull()) {
+        QImage foreign = decodeForeignImage(path);   // WebP / AVIF: decoded here instead
+        if (!foreign.isNull())
+            image = QPixmap::fromImage(foreign);
+    }
     if (image.isNull())
         preview->clear();
     else
