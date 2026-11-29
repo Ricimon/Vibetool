@@ -52,9 +52,6 @@ int main(int argc, char *argv[])
     // ----------------------------- home -----------------------------
     QWidget *home = new QWidget();
 
-    QLabel *label = new QLabel("Hello, World!", home);
-    label->setAlignment(Qt::AlignCenter);     // center the text inside the label
-
     QPushButton *converterBtn = createQPushButtonWithWordWrap(home, "Image converter");
     converterBtn->setFixedSize(QSize(90, 90));   // square: same width and height, and fixed on resize
 
@@ -65,8 +62,6 @@ int main(int argc, char *argv[])
     QVBoxLayout *homeLayout = new QVBoxLayout(home);
     homeLayout->addLayout(topRow);      // top row: no stretch weight, so it hugs the top edge
     homeLayout->addStretch();           // empty space with weight 1...
-    homeLayout->addWidget(label);       // ...the label (fixed height)...
-    homeLayout->addStretch();           // ...and more empty space. Top+bottom => centered.
 
     pages->addWidget(home);
 
