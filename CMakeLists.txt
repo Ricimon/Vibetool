@@ -18,16 +18,16 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets)
 
 # Every source file, declared once — both exes are built from the same list.
 set(SOURCES
-    main.cpp
-    qt_utils.cpp
-    image_converter/image_converter.cpp
-    image_converter/image_decode.cpp
-    icons.qrc)   # Qt resource file: assets embedded into the exe (icon.ico)
+    src/main.cpp
+    src/qt_utils.cpp
+    src/image_converter/image_converter.cpp
+    src/image_converter/image_decode.cpp
+    src/icons.qrc)   # Qt resource file: assets embedded into the exe (icon.ico)
 
 # Windows: the .rc is a resource script compiled into each exe (its icon).
 # windres from your MinGW handles it; there is nothing to link separately.
 if(WIN32)
-    list(APPEND SOURCES icon.rc)
+    list(APPEND SOURCES src/icon.rc)
 endif()
 
 qt_add_executable(vibetool WIN32 ${SOURCES})      # no console window

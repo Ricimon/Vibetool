@@ -1,6 +1,6 @@
 # vibeproject/qt — Qt "Hello, World!": a resizable window with centered text
 
-The Qt equivalent of `../simple_windows_window`. One file (`main.cpp`) plus a
+The Qt equivalent of `../simple_windows_window`. One file (`src/main.cpp`) plus a
 two-purpose CMake file. Everything the Win32 version did by hand (register a
 class, pump messages, reposition on resize) is done for you by three Qt classes:
 `QWidget`, `QLabel`, and one layout.
