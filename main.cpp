@@ -12,6 +12,7 @@
 #include <QHBoxLayout>    // a layout that places widgets in a horizontal row
 #include <QLabel>         // a widget that displays text
 #include <QPushButton>    // a clickable button widget
+#include <QSize>          // width/height pairs (the square pin button)
 #include <QStackedWidget> // shows exactly one of its child "pages" at a time
 #include <QVBoxLayout>    // a layout: places widgets in a vertical column and re-lays them out on resize
 #include <QWidget>        // the basic window/widget type
@@ -35,13 +36,21 @@ int main(int argc, char *argv[])
 
     // The window has two rows: a back-button row, and the pages beneath it. A page
     // never renders in the back-button's row. Home is added first; every sub-page's
-    // row gets the "Home" button that goes back to it.
+    // row gets the "Home" button that goes back to it. The row itself stays on
+    // every page (it sets the row height, pushing the page content down); on Home
+    // only its "Home" button is hidden. The "Pin" button toggles always-on-top.
     QWidget *topBar = new QWidget(&window);
     QHBoxLayout *topBarLayout = new QHBoxLayout(topBar);
     topBarLayout->setContentsMargins(0, 0, 0, 0);
     QPushButton *backBtn = new QPushButton("Home", topBar);
     topBarLayout->addWidget(backBtn);
-    topBarLayout->addStretch();   // the stretch pushes the button to the left edge
+    topBarLayout->addStretch();   // the stretch pushes Home to the left edge and Pin to the right one
+    // Pin: a pushpin emoji as its label (the platform renders it; on Windows
+    // that's Segoe UI Emoji, on Linux an emoji font such as Noto Color Emoji).
+    SquareButton *pinBtn = new SquareButton("📌", topBar);
+    pinBtn->setCheckable(true);
+    installWindowPin(pinBtn, &window);
+    topBarLayout->addWidget(pinBtn);
 
     QStackedWidget *pages = new QStackedWidget(&window);
     QVBoxLayout *winLayout = new QVBoxLayout(&window);
@@ -78,9 +87,9 @@ int main(int argc, char *argv[])
 
     // The back-button row exists exactly while a sub-page is shown: showing/hiding
     // topBar both draws the button and gives/takes its row (the layout reflows).
-    topBar->hide();   // Home is the initial page: no back-button row
-    QObject::connect(pages, &QStackedWidget::currentChanged, [pages, home, topBar](int) {
-        topBar->setVisible(pages->currentWidget() != home);
+    backBtn->hide();   // Home is the initial page: the row stays, its button is hidden
+    QObject::connect(pages, &QStackedWidget::currentChanged, [pages, home, backBtn](int) {
+        backBtn->setVisible(pages->currentWidget() != home);
     });
 
     pages->addWidget(converterPage);

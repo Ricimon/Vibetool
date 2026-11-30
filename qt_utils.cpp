@@ -4,6 +4,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPushButton>
 #include <QWidget>
 
@@ -23,27 +24,47 @@ QPushButton *createQPushButtonWithWordWrap(QWidget *parent, const QString &text)
     return btn;
 }
 
+QSize SquareButton::sizeHint() const
+{
+    const QSize hint = QPushButton::sizeHint();
+    return QSize(hint.height(), hint.height());
+}
+
+void installWindowPin(QPushButton *pin, QWidget *window)
+{
+    QObject::connect(pin, &QPushButton::toggled, [window](bool pinned)
+                     {
+                         window->setWindowFlag(Qt::WindowStaysOnTopHint, pinned);
+                         window->show(); // a flag change only takes effect on the next show
+                     });
+}
+
 WindowDrag::WindowDrag(QObject *parent) : QObject(parent) {}
 
 bool WindowDrag::eventFilter(QObject *watched, QEvent *event)
 {
     const QWidget *host = qobject_cast<const QWidget *>(watched);
-    switch (event->type()) {
-    case QEvent::MouseButtonPress: {
+    switch (event->type())
+    {
+    case QEvent::MouseButtonPress:
+    {
         const auto *mouse = static_cast<const QMouseEvent *>(event);
-        if (mouse->button() == Qt::LeftButton) {
+        if (mouse->button() == Qt::LeftButton)
+        {
             dragging = true;
             grabOffset = mouse->globalPosition().toPoint() - host->window()->pos();
         }
         break;
     }
-    case QEvent::MouseMove: {
+    case QEvent::MouseMove:
+    {
         const auto *mouse = static_cast<const QMouseEvent *>(event);
         if (dragging && (mouse->buttons() & Qt::LeftButton))
-            host->window()->move(mouse->globalPosition().toPoint() - grabOffset);   // keep the grab point under the cursor
+            host->window()->move(mouse->globalPosition().toPoint() - grabOffset); // keep the grab point under the cursor
         break;
     }
-    case QEvent::MouseButtonRelease: {
+    case QEvent::MouseButtonRelease:
+    {
         const auto *mouse = static_cast<const QMouseEvent *>(event);
         if (mouse->button() == Qt::LeftButton)
             dragging = false;
@@ -52,5 +73,5 @@ bool WindowDrag::eventFilter(QObject *watched, QEvent *event)
     default:
         break;
     }
-    return false;   // never consume the event
+    return false; // never consume the event
 }
