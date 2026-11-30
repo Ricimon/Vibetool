@@ -14,7 +14,7 @@ set(CMAKE_AUTOMOC ON)   # run moc for Q_OBJECT classes (e.g. ImageConverterPage)
 set(CMAKE_AUTORCC ON)   # needed for window/taskbar icon
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Multimedia MultimediaWidgets)
 
 # Every source file, declared once — both exes are built from the same list.
 set(SOURCES
@@ -22,6 +22,7 @@ set(SOURCES
     src/qt_utils.cpp
     src/image_converter/image_converter.cpp
     src/image_converter/image_decode.cpp
+    src/video_tools/video_tools.cpp
     src/icons.qrc)   # Qt resource file: assets embedded into the exe (icon.ico)
 
 # Windows: the .rc is a resource script compiled into each exe (its icon).
@@ -33,8 +34,8 @@ endif()
 qt_add_executable(vibetool WIN32 ${SOURCES})      # no console window
 qt_add_executable(vibetool-debug ${SOURCES})     # console: qDebug() output goes there
 
-target_link_libraries(vibetool PRIVATE Qt6::Widgets)
-target_link_libraries(vibetool-debug PRIVATE Qt6::Widgets)
+target_link_libraries(vibetool PRIVATE Qt6::Widgets Qt6::Multimedia Qt6::MultimediaWidgets)
+target_link_libraries(vibetool-debug PRIVATE Qt6::Widgets Qt6::Multimedia Qt6::MultimediaWidgets)
 
 # --- Preview decoders: WebP and AVIF, built from source in libs/ (submodules).
 # Qt has no reader for these formats, so image_decode.cpp decodes them itself

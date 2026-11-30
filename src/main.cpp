@@ -19,6 +19,7 @@
 
 #include "qt_utils.h"
 #include "image_converter/image_converter.h"
+#include "video_tools/video_tools.h"
 
 int main(int argc, char *argv[])
 {
@@ -61,12 +62,17 @@ int main(int argc, char *argv[])
     // ----------------------------- home -----------------------------
     QWidget *home = new QWidget();
 
+    auto buttonSize = QSize(90, 90);
+
     QPushButton *converterBtn = createQPushButtonWithWordWrap(home, "Image converter");
-    converterBtn->setFixedSize(QSize(90, 90));   // square: same width and height, and fixed on resize
+    converterBtn->setFixedSize(buttonSize);   // square: same width and height, and fixed on resize
+    QPushButton *videoBtn = createQPushButtonWithWordWrap(home, "Video tools");
+    videoBtn->setFixedSize(buttonSize);
 
     QHBoxLayout *topRow = new QHBoxLayout();
     topRow->addWidget(converterBtn);
-    topRow->addStretch();          // stretch after the button pushes it to the left edge (top-left corner)
+    topRow->addWidget(videoBtn);
+    topRow->addStretch();          // stretch after the buttons pushes them to the left edge (top-left corner)
 
     QVBoxLayout *homeLayout = new QVBoxLayout(home);
     homeLayout->addLayout(topRow);      // top row: no stretch weight, so it hugs the top edge
@@ -81,6 +87,13 @@ int main(int argc, char *argv[])
         pages->setCurrentWidget(converterPage);
     });
 
+    // The sub-page lives in the video_tools/ folder.
+    VideoToolsPage *videoPage = new VideoToolsPage();
+
+    QObject::connect(videoBtn, &QPushButton::clicked, [pages, videoPage]() {
+        pages->setCurrentWidget(videoPage);
+    });
+
     QObject::connect(backBtn, &QPushButton::clicked, [pages, home]() {
         pages->setCurrentWidget(home);
     });
@@ -93,6 +106,7 @@ int main(int argc, char *argv[])
     });
 
     pages->addWidget(converterPage);
+    pages->addWidget(videoPage);
 
     // Draggable contents: Qt routes a mouse press to the deepest visible child,
     // so an empty area lands on the widget that covers it (labels are made
@@ -107,6 +121,7 @@ int main(int argc, char *argv[])
     topBar->installEventFilter(windowDrag);
     home->installEventFilter(windowDrag);
     converterPage->installEventFilter(windowDrag);
+    videoPage->installEventFilter(windowDrag);
     window.installEventFilter(windowDrag);
 
     window.show();             // create the OS window and map it on screen

@@ -10,6 +10,12 @@ class, pump messages, reposition on resize) is done for you by three Qt classes:
 Needs: Qt6, CMake, a C/C++ compiler, and Perl — Perl is only used by
 `libs/aom` to generate its constant tables (Windows: `winget install ActiveState.Perl`).
 
+Qt must include the multimedia modules: `CMakeLists.txt` links
+`Qt6::Widgets`, `Qt6::Multimedia`, and `Qt6::MultimediaWidgets`. On Windows
+that means checking **Multimedia** (and **Multimedia Widgets**, if your
+installer lists it separately) when installing Qt 6 — a base-only Qt fails at
+configure time.
+
     git clone <this repo> qt && cd qt
     git submodule update --init --recursive
     cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
