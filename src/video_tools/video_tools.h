@@ -14,6 +14,7 @@ class QResizeEvent;
 // supported for now; anything else leaves the preview empty.
 class QAudioOutput;
 class QFrame;
+class QLabel;
 class QLineEdit;
 class QMediaPlayer;
 class QVideoWidget;
@@ -35,10 +36,12 @@ protected:
 
 private:
     void updatePreview();   // play what the box names (if it is an .mp4), or stop
+    void refreshStats();    // fill the stats list from the current file + player
 
     QLineEdit *pathEdit;
     QAudioOutput *audioOut;   // the video's sound is routed here — muted, so it never comes out loud
     QMediaPlayer *player;   // owns playback; renders into `video`
     QVideoWidget *video;    // the preview: the video's frames, shown beneath the path box
+    QLabel *stats;          // size / resolution / length / bitrate list beneath the player
     QFrame *dropBorder;    // blue frame drawn above everything while a drag hovers (hidden otherwise)
 };
