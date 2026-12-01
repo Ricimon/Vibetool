@@ -159,14 +159,14 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     // Beneath the resolution: one CRF field per codec, each over its own button.
     crfControls = new QWidget(videoArea);
     crfControls->setObjectName("crfControls");
+    QLabel *crfLabel = new QLabel("CRF", crfControls);
     // A spin box: the up/down arrows step through the CRF values, 0-51 is x264's range.
     h264CrfEdit = new QSpinBox(crfControls);
     h264CrfEdit->setObjectName("crfInput");
     h264CrfEdit->setRange(0, 51);
     h264CrfEdit->setValue(23);   // x264's own default
     h264CrfEdit->setFixedWidth(80);
-    QLabel *crfLabel = new QLabel("CRF", crfControls);
-    QLabel *crfDefaultLabel = new QLabel("(default 23)", crfControls);
+    QLabel *h264CrfDefaultLabel = new QLabel("(default 23)", crfControls);
     // AV1's CRF is libsvtav1's scale (0-63), not x264's.
     av1CrfEdit = new QSpinBox(crfControls);
     av1CrfEdit->setObjectName("av1CrfInput");
@@ -179,9 +179,10 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     QHBoxLayout *h264CrfCol = new QHBoxLayout();
     h264CrfCol->addWidget(crfLabel);
     h264CrfCol->addWidget(h264CrfEdit);
-    h264CrfCol->addWidget(crfDefaultLabel);
+    h264CrfCol->addWidget(h264CrfDefaultLabel);
     h264CrfCol->addStretch();
     QHBoxLayout *av1CrfCol = new QHBoxLayout();
+    av1CrfCol->addWidget(new QLabel(crfLabel->text(), crfLabel->parentWidget()));
     av1CrfCol->addWidget(av1CrfEdit);
     av1CrfCol->addWidget(av1DefaultLabel);
     av1CrfCol->addStretch();
