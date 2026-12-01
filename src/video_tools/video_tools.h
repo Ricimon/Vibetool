@@ -12,13 +12,17 @@ class QResizeEvent;
 // "Video tools" sub-page. A path box sits in the middle of the page; drop a
 // file on it (or type/paste a path) and, if it is an .mp4, the video plays
 // below the box — muted, auto-playing, looping at the end. Only .mp4 is
-// supported for now; anything else leaves the preview empty. Everything below
-// the path box — preview, size / resolution / length stats, Resolution + CRF
-// fields, and an "Encode" button that re-encodes the video at that
-// resolution and CRF with ffmpeg into <name>_<W>x<H>_crf<N>.mp4 next to the
-// original (progress bar + X while it runs, one "CRF n: size" line per
-// finished encode) — is one widget, shown/hidden as a unit while a valid
-// video is loaded.
+// supported for now; anything else leaves the preview empty (no black box).
+// Everything below the path box — the preview, size / resolution / length
+// stats, Resolution + CRF fields, and an "Encode" button that re-encodes the
+// video at that resolution and CRF with ffmpeg into <name>_<W>x<H>_crf<N>.mp4
+// next to the original (progress bar + X while it runs, one "CRF n: size"
+// line per finished encode) — is one widget that stays on screen always: its
+// fields show "not known yet" values (en dashes in the stats, 0 x 0 in
+// width/height) until a valid video loads, and Encode is only enabled while
+// a preview actually plays. The
+// preview's space itself is reserved either way, so the rows beneath never
+// move when a video loads or goes away.
 class QAudioOutput;
 class QFrame;
 class QLabel;
@@ -58,11 +62,11 @@ private:
     QLineEdit *pathEdit;
     QAudioOutput *audioOut;   // The sound of the video is routed here — muted, so it never comes out loud
     QMediaPlayer *player;   // owns playback; renders into `video`
-    QWidget *videoArea;   // everything below the path box: shown/hidden as one unit
-    QVideoWidget *video;    // the preview: the video's frames, in videoArea
+    QWidget *videoArea;   // everything below the path box; always on screen (fields hold placeholders)
+    QVideoWidget *video;    // the preview: the video's frames, in videoArea — hidden while no video is valid
     QLabel *stats;          // size / resolution / length list beneath the player
-    QWidget *resControls;   // the "Resolution [w] x [h]  75% 50% 25%" row above the CRF field
-    QSpinBox *widthSpin;
+    QWidget *resControls;   // the "Resolution [w] x [h] 100% 75% 50% 25%" row above the CRF field
+    QSpinBox *widthSpin;   // 0 x 0 until a valid video loads (or a value is typed)
     QSpinBox *heightSpin;
     int srcW = 0, srcH = 0;    // source video's W x H (from metadata), aspect anchor for both fields
     bool resTouched = false;   // the user (or a %) changed the fields: stop auto-filling from metadata

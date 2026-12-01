@@ -93,14 +93,26 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     pathEdit = new QLineEdit(this);
     pathEdit->setPlaceholderText("Drag a file here");
 
-    // Everything below the path box sits in one widget so the whole area can be
-    // shown/hidden as a unit: no valid video -> no preview, stats or encode UI.
+    // Everything below the path box sits in one widget that stays on screen:
+    // its fields hold "not known yet" placeholders until a video is loaded.
     videoArea = new QWidget(this);
     videoArea->setObjectName("videoArea");
 
-    // The preview plays into this widget; the player decodes next to it.
-    video = new QVideoWidget(videoArea);
+    // The preview's slot: always occupies the full player size, so nothing below
+    // it moves when a video loads or goes away again.
+    QWidget *previewSlot = new QWidget(videoArea);
+    previewSlot->setObjectName("previewSlot");
+    previewSlot->setFixedSize(QSize(previewWidth, previewHeight));
+    previewSlot->setAttribute(Qt::WA_TransparentForMouseEvents);   // drags pass through to the page
+    QVBoxLayout *slotLayout = new QVBoxLayout(previewSlot);
+    slotLayout->setContentsMargins(0, 0, 0, 0);
+
+    // The preview plays into this widget; the player decodes next to it. Hidden
+    // while no video is valid: an empty QVideoWidget would just paint a black box.
+    video = new QVideoWidget(previewSlot);
     video->setFixedSize(QSize(previewWidth, previewHeight));
+    slotLayout->addWidget(video);
+    video->hide();
     // The player has no mouse UI of its own (no controls by design): let every drag
     // that lands on it reach the page's drop handler instead.
     video->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -115,19 +127,19 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     // Beneath the stats: the resolution to encode at — width x height, always in
     // the source's aspect ratio (editing one field moves the other), with the
     // % buttons scaling both from the source. Pre-filled with the source's own
-    // size once its metadata arrives.
+    // size once its metadata arrives; the minimum 2 while no video is loaded.
     resControls = new QWidget(videoArea);
     resControls->setObjectName("resControls");
     QLabel *resLabel = new QLabel("Resolution", resControls);
     widthSpin = new QSpinBox(resControls);
     widthSpin->setObjectName("widthInput");
-    widthSpin->setRange(2, 16384);
+    widthSpin->setRange(0, 16384);   // no valid video is 0; a fresh spin box starts there
     widthSpin->setSingleStep(2);   // step by 2: the arrows alone can't make it odd
     widthSpin->setFixedWidth(55);
     QLabel *xTimes = new QLabel("x", resControls);
     heightSpin = new QSpinBox(resControls);
     heightSpin->setObjectName("heightInput");
-    heightSpin->setRange(2, 16384);
+    heightSpin->setRange(0, 16384);
     heightSpin->setSingleStep(2);
     heightSpin->setFixedWidth(widthSpin->width());
     QHBoxLayout *resRow = new QHBoxLayout(resControls);
@@ -222,18 +234,18 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     QObject::connect(player, &QMediaPlayer::metaDataChanged, this, [this]() { refreshStats(); });
     QObject::connect(player, &QMediaPlayer::durationChanged, this, [this](qint64) { refreshStats(); });
 
-    // If the file turns out to be unplayable once playback starts, remove the whole
-    // area rather than leaving a black box in its place.
+    // If the file turns out to be unplayable once playback starts, remove the
+    // preview rather than leaving a black box in its place (the controls stay).
     QObject::connect(player, &QMediaPlayer::errorChanged, this, [this]() {
         if (player->error() != QMediaPlayer::NoError)
-            videoArea->hide();
+            video->hide();
     });
 
     // The area under the box: preview, stats, CRF field, Encode button, and the
     // encode's conflict/progress/list rows.
     QVBoxLayout *area = new QVBoxLayout(videoArea);
     area->setContentsMargins(0, 0, 0, 0);
-    area->addWidget(video);        // the player's frames, first under the box
+    area->addWidget(previewSlot);  // the player's frames (or its reserved space), first under the box
     area->addWidget(stats);        // and the stats list right under the player
     area->addWidget(resControls);  // then the resolution to encode at...
     area->addWidget(crfControls);  // ...and the CRF field...
@@ -245,8 +257,7 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     QVBoxLayout *center = new QVBoxLayout();
     center->addWidget(content);
     center->addWidget(pathEdit);
-    center->addWidget(videoArea);   // everything below the box, as one unit
-    videoArea->hide();              // nothing under the box until a video is named
+    center->addWidget(videoArea);   // everything below the box; it stays on screen, fields hold placeholders
 
     QVBoxLayout *layout = new QVBoxLayout(this);
     layout->addLayout(center);      // ...the title + path box (fixed height)...
@@ -258,6 +269,8 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     dropBorder->setStyleSheet("background-color: transparent; border: 3px solid blue;");
     dropBorder->setAttribute(Qt::WA_TransparentForMouseEvents);   // never block clicks/drags underneath it
     dropBorder->hide();
+
+    refreshStats();   // the stats list starts with its "not known yet" values, like a fresh load
 }
 
 void VideoToolsPage::resizeEvent(QResizeEvent *event)
@@ -298,15 +311,21 @@ void VideoToolsPage::updatePreview()
     srcW = 0;
     srcH = 0;
     resTouched = false;
+    // The resolution fields go back to the no-video value (0 x 0) until the new
+    // video's metadata (or the user) fills them in.
+    resSyncing = true;
+    widthSpin->setValue(0);
+    heightSpin->setValue(0);
+    resSyncing = false;
     syncControls();
 
     if (source.isEmpty()) {
         player->stop();
-        videoArea->hide();   // no valid path -> nothing under the box: no preview, stats or encode UI
+        video->hide();   // no valid path -> no preview (the controls below stay, with placeholders)
         return;
     }
 
-    videoArea->show();
+    video->show();
     refreshStats();   // file size is known right away; the rest arrives with metadata
     player->play();   // auto-play from the start, whatever the current position is
 }
@@ -427,7 +446,7 @@ void VideoToolsPage::onWidthChanged(int width)
         return;
     resSyncing = true;
     widthSpin->setSingleStep(width % 2 != 0 ? 1 : 2);   // odd: one nudge of the arrow gets back to even
-    heightSpin->setValue(evenRound(width * double(srcH) / srcW));
+    heightSpin->setValue(width == 0 ? 0 : evenRound(width * double(srcH) / srcW));   // 0 mirrors 0 (evenRound's floor is 2)
     resSyncing = false;
     resTouched = true;
     checkDimensionError();   // a manual odd width shows the error under Encode
@@ -439,7 +458,7 @@ void VideoToolsPage::onHeightChanged(int height)
         return;
     resSyncing = true;
     heightSpin->setSingleStep(height % 2 != 0 ? 1 : 2);
-    widthSpin->setValue(evenRound(height * double(srcW) / srcH));
+    widthSpin->setValue(height == 0 ? 0 : evenRound(height * double(srcW) / srcH));
     resSyncing = false;
     resTouched = true;
     checkDimensionError();
@@ -478,7 +497,10 @@ void VideoToolsPage::checkDimensionError()
 void VideoToolsPage::syncControls()
 {
     const bool idle = encoder == nullptr;
-    encodeButton->setEnabled(idle && !player->source().isEmpty());
+    // Encode only while a preview is actually valid: a video loaded and playing
+    // without error. (During an encode the button is off anyway: not idle.)
+    encodeButton->setEnabled(idle && !player->source().isEmpty()
+                             && player->error() == QMediaPlayer::NoError);
     pathEdit->setEnabled(idle);   // don't switch the video out from under a running encode
 }
 
