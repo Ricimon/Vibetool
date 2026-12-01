@@ -78,11 +78,7 @@ const int previewHeight = 200;
 // preview while the box names an .mp4. Navigation (the "Home" button) is owned
 // by main.cpp, which renders it above the pages.
 VideoToolsPage::VideoToolsPage(QWidget *parent)
-    : QWidget(parent), pathEdit(nullptr), audioOut(nullptr), player(nullptr), videoArea(nullptr),
-      video(nullptr), stats(nullptr), resControls(nullptr), widthSpin(nullptr), heightSpin(nullptr),
-      crfControls(nullptr), crfEdit(nullptr), encodeButton(nullptr), progressRow(nullptr),
-      progressBar(nullptr),
-      cancelButton(nullptr), encodeError(nullptr), encodesLabel(nullptr), encoder(nullptr), dropBorder(nullptr)
+    : QWidget(parent)   // the other members carry their = nullptr initializers in the header
 {
     setAcceptDrops(true);   // register this widget as a drop target (otherwise no drags are ever offered to it)
     QLabel *content = new QLabel("Video tools", this);
@@ -160,29 +156,52 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     QObject::connect(widthSpin, &QSpinBox::valueChanged, this, &VideoToolsPage::onWidthChanged);
     QObject::connect(heightSpin, &QSpinBox::valueChanged, this, &VideoToolsPage::onHeightChanged);
 
-    // Beneath the resolution: the CRF the "Encode" button re-encodes at, and the
-    // button itself.
+    // Beneath the resolution: one CRF field per codec, each over its own button.
     crfControls = new QWidget(videoArea);
     crfControls->setObjectName("crfControls");
     // A spin box: the up/down arrows step through the CRF values, 0-51 is x264's range.
-    crfEdit = new QSpinBox(crfControls);
-    crfEdit->setObjectName("crfInput");
-    crfEdit->setRange(0, 51);
-    crfEdit->setValue(23);   // x264's own default
-    crfEdit->setFixedWidth(80);
+    h264CrfEdit = new QSpinBox(crfControls);
+    h264CrfEdit->setObjectName("crfInput");
+    h264CrfEdit->setRange(0, 51);
+    h264CrfEdit->setValue(23);   // x264's own default
+    h264CrfEdit->setFixedWidth(80);
     QLabel *crfLabel = new QLabel("CRF", crfControls);
     QLabel *crfDefaultLabel = new QLabel("(default 23)", crfControls);
+    // AV1's CRF is libsvtav1's scale (0-63), not x264's.
+    av1CrfEdit = new QSpinBox(crfControls);
+    av1CrfEdit->setObjectName("av1CrfInput");
+    av1CrfEdit->setRange(0, 63);
+    av1CrfEdit->setValue(32);   // the usual starting point on AV1's scale
+    av1CrfEdit->setFixedWidth(80);
+    QLabel *av1DefaultLabel = new QLabel("(default 32)", crfControls);
+    // Two halves, split exactly like the button row below: each field sits over
+    // its own "Encode ..." button, left-aligned in its half.
+    QHBoxLayout *h264CrfCol = new QHBoxLayout();
+    h264CrfCol->addWidget(crfLabel);
+    h264CrfCol->addWidget(h264CrfEdit);
+    h264CrfCol->addWidget(crfDefaultLabel);
+    h264CrfCol->addStretch();
+    QHBoxLayout *av1CrfCol = new QHBoxLayout();
+    av1CrfCol->addWidget(av1CrfEdit);
+    av1CrfCol->addWidget(av1DefaultLabel);
+    av1CrfCol->addStretch();
     QHBoxLayout *crfRow = new QHBoxLayout(crfControls);
     crfRow->setContentsMargins(0, 0, 0, 0);
-    crfRow->addWidget(crfLabel);
-    crfRow->addWidget(crfEdit);
-    crfRow->addWidget(crfDefaultLabel);
-    crfRow->addStretch();   // keep "CRF [n]" together, left-aligned like the stats above
+    crfRow->addLayout(h264CrfCol, 1);
+    crfRow->addLayout(av1CrfCol, 1);
 
-    encodeButton = new QPushButton("Encode", videoArea);
-    encodeButton->setObjectName("encodeButton");
-    encodeButton->setEnabled(false);   // grayed until a video is loaded and no encode runs
-    QObject::connect(encodeButton, &QPushButton::clicked, this, [this]() { startEncode(); });
+    h264EncodeButton = new QPushButton("Encode H.264", videoArea);
+    h264EncodeButton->setObjectName("h264EncodeButton");
+    av1EncodeButton = new QPushButton("Encode AV1", videoArea);
+    av1EncodeButton->setObjectName("av1EncodeButton");
+    h264EncodeButton->setEnabled(false);   // both grayed until a video is loaded and no encode runs
+    av1EncodeButton->setEnabled(false);
+    QHBoxLayout *encodeRow = new QHBoxLayout();
+    encodeRow->setContentsMargins(0, 0, 0, 0);
+    encodeRow->addWidget(h264EncodeButton, 1);   // each half of the row, under its CRF field above
+    encodeRow->addWidget(av1EncodeButton, 1);
+    QObject::connect(h264EncodeButton, &QPushButton::clicked, this, [this]() { startEncode(false); });
+    QObject::connect(av1EncodeButton, &QPushButton::clicked, this, [this]() { startEncode(true); });
 
     // The progress row exists only while an encode runs: the bar plus a square X that cancels.
     progressBar = new QProgressBar(this);
@@ -248,11 +267,11 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     area->addWidget(previewSlot);  // the player's frames (or its reserved space), first under the box
     area->addWidget(stats);        // and the stats list right under the player
     area->addWidget(resControls);  // then the resolution to encode at...
-    area->addWidget(crfControls);  // ...and the CRF field...
-    area->addWidget(encodeButton); // ...and its Encode button
+    area->addWidget(crfControls);       // ...one CRF field per codec, each over its button...
+    area->addLayout(encodeRow);         // ...and the two encode buttons below them
     area->addWidget(encodeError);  // conflict line, hidden unless it has text
     area->addWidget(progressRow);  // progress + cancel, only while encoding
-    area->addWidget(encodesLabel); // one "CRF n: size" line per finished encode
+    area->addWidget(encodesLabel); // one "H.264/AV1 CRF n: size" line per finished encode
 
     QVBoxLayout *center = new QVBoxLayout();
     center->addWidget(content);
@@ -365,13 +384,13 @@ void VideoToolsPage::refreshStats()
 // progress bar follows ffmpeg's reported time and the X button kills the
 // process; whatever finishes (done, canceled, or failed) lands in the "CRF n:
 // size" list beneath.
-void VideoToolsPage::startEncode()
+void VideoToolsPage::startEncode(bool av1)
 {
     if (encoder != nullptr)
         return;   // one encode at a time
 
     const QString path = pathEdit->text();
-    const int crf = crfEdit->value();
+    const int crf = av1 ? av1CrfEdit->value() : h264CrfEdit->value();
     const int width = widthSpin->value();
     const int height = heightSpin->value();
     const QFileInfo info(path);
@@ -410,12 +429,14 @@ void VideoToolsPage::startEncode()
             progressBar->setValue(int(qBound(0.0, pct, 100.0)));
         }
     });
-    QObject::connect(encoder, &QProcess::finished, this, [this, target, crf](int code, QProcess::ExitStatus) {
+    QObject::connect(encoder, &QProcess::finished, this, [this, target, crf, av1](int code, QProcess::ExitStatus) {
         const bool canceled = encodeCanceled;
         encoder->deleteLater();
         encoder = nullptr;
         if (code == 0) {
-            encodedLines.append(QStringLiteral("CRF %1: %2").arg(crf).arg(formatSize(QFileInfo(target).size())));
+            encodedLines.append(QStringLiteral("%1 CRF %2: %3")
+                                    .arg(av1 ? "AV1" : "H.264", QString::number(crf))
+                                    .arg(formatSize(QFileInfo(target).size())));
             encodesLabel->setText(encodedLines.join('\n'));
             encodesLabel->show();
         } else {
@@ -430,9 +451,16 @@ void VideoToolsPage::startEncode()
         syncControls();
     });
 
-    encoder->start("ffmpeg", {"-y", "-i", path, "-vf", QStringLiteral("scale=%1:%2").arg(width).arg(height),
-                              "-c:v", "libx264", "-crf", QString::number(crf),
-                              "-c:a", "copy", target});
+    QStringList args;
+    args << "-y" << "-i" << path
+         << "-vf" << QStringLiteral("scale=%1:%2").arg(width).arg(height);
+    if (av1)   // AV1: libsvtav1 at that CRF (its own 0-63 scale), 8-bit like the sources here
+        args << "-c:v" << "libsvtav1" << "-preset" << "6" << "-crf" << QString::number(crf)
+            << "-pix_fmt" << "yuv420p";
+    else
+        args << "-c:v" << "libx264" << "-crf" << QString::number(crf);
+    args << "-c:a" << "copy" << target;
+    encoder->start("ffmpeg", args);
     progressBar->setValue(0);
     progressRow->show();
     syncControls();
@@ -497,10 +525,12 @@ void VideoToolsPage::checkDimensionError()
 void VideoToolsPage::syncControls()
 {
     const bool idle = encoder == nullptr;
-    // Encode only while a preview is actually valid: a video loaded and playing
-    // without error. (During an encode the button is off anyway: not idle.)
-    encodeButton->setEnabled(idle && !player->source().isEmpty()
-                             && player->error() == QMediaPlayer::NoError);
+    // Both encodes only while a preview is actually valid: a video loaded and
+    // playing without error. (During an encode both are off anyway: not idle.)
+    const bool canEncode = idle && !player->source().isEmpty()
+                           && player->error() == QMediaPlayer::NoError;
+    h264EncodeButton->setEnabled(canEncode);
+    av1EncodeButton->setEnabled(canEncode);
     pathEdit->setEnabled(idle);   // don't switch the video out from under a running encode
 }
 
