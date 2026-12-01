@@ -26,6 +26,7 @@ class QMediaPlayer;
 class QProcess;
 class QProgressBar;
 class QPushButton;
+class QSpinBox;
 class QVideoWidget;
 
 class VideoToolsPage : public QWidget
@@ -56,7 +57,7 @@ private:
     QVideoWidget *video;    // the preview: the video's frames, in videoArea
     QLabel *stats;          // size / resolution / length list beneath the player
     QWidget *crfControls;   // the "CRF [n]" row under the stats
-    QLineEdit *crfEdit;    // CRF for "Encode" (x264's range 0-51)
+    QSpinBox *crfEdit;   // CRF for "Encode": x264's range 0-51, steppable up/down
     QPushButton *encodeButton;   // start a re-encode of the loaded video at that CRF
     QWidget *progressRow;   // progress bar + square X (cancel), shown only while encoding
     QProgressBar *progressBar;

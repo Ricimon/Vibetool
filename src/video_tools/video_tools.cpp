@@ -9,7 +9,7 @@
 #include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
-#include <QIntValidator>
+#include <QSpinBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
@@ -90,15 +90,18 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     // button itself.
     crfControls = new QWidget(videoArea);
     crfControls->setObjectName("crfControls");
-    crfEdit = new QLineEdit(crfControls);
+    // A spin box: the up/down arrows step through the CRF values, 0-51 is x264's range.
+    crfEdit = new QSpinBox(crfControls);
     crfEdit->setObjectName("crfInput");
-    crfEdit->setValidator(new QIntValidator(0, 51, this));   // x264's CRF range
-    crfEdit->setText("23");   // x264's own default
+    crfEdit->setRange(0, 51);
+    crfEdit->setValue(23);   // x264's own default
     crfEdit->setFixedWidth(80);
     QLabel *crfLabel = new QLabel("CRF", crfControls);
+    QLabel *crfDefaultLabel = new QLabel("(default 23)", crfControls);
     QHBoxLayout *crfRow = new QHBoxLayout(crfControls);
     crfRow->addWidget(crfLabel);
     crfRow->addWidget(crfEdit);
+    crfRow->addWidget(crfDefaultLabel);
     crfRow->addStretch();   // keep "CRF [n]" together, left-aligned like the stats above
 
     encodeButton = new QPushButton("Encode", videoArea);
@@ -263,7 +266,7 @@ void VideoToolsPage::startEncode()
         return;   // one encode at a time
 
     const QString path = pathEdit->text();
-    const int crf = crfEdit->text().toInt();
+    const int crf = crfEdit->value();
     const QFileInfo info(path);
     const QString target =
         QDir(info.absolutePath()).filePath(info.completeBaseName() + QStringLiteral("_crf%1.mp4").arg(crf));
