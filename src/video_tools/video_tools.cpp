@@ -46,6 +46,31 @@ static QString formatDuration(qint64 ms)
     return QString::asprintf("%d:%02d", m, s);
 }
 
+// Even dimensions: x264 wants width/height divisible by 2 (4:2:0 chroma), so
+// scaled/derived resolutions snap to the nearest even size.
+static int evenRound(double value)
+{
+    return qMax<int>(2, int(qRound(value))) & ~1;
+}
+
+// The line to show under Encode when ffmpeg fails: the last stderr line that
+// reads like an error, else the last non-empty line at all.
+static QString ffmpegErrorMessage(const QString &log)
+{
+    QString best, fallback;
+    for (const QString raw : log.split('\n')) {
+        const QString line = raw.trimmed();
+        if (line.isEmpty())
+            continue;
+        fallback = line;
+        if (line.toLower().contains("error"))
+            best = line;
+    }
+    if (!best.isEmpty())
+        return best;
+    return fallback.isEmpty() ? QStringLiteral("ffmpeg failed") : fallback;
+}
+
 const int previewWidth = 380;   // the video box, same size as the image converter's preview
 const int previewHeight = 200;
 
@@ -54,8 +79,9 @@ const int previewHeight = 200;
 // by main.cpp, which renders it above the pages.
 VideoToolsPage::VideoToolsPage(QWidget *parent)
     : QWidget(parent), pathEdit(nullptr), audioOut(nullptr), player(nullptr), videoArea(nullptr),
-      video(nullptr), stats(nullptr), crfControls(nullptr), crfEdit(nullptr), encodeButton(nullptr),
-      progressRow(nullptr), progressBar(nullptr),
+      video(nullptr), stats(nullptr), resControls(nullptr), widthSpin(nullptr), heightSpin(nullptr),
+      crfControls(nullptr), crfEdit(nullptr), encodeButton(nullptr), progressRow(nullptr),
+      progressBar(nullptr),
       cancelButton(nullptr), encodeError(nullptr), encodesLabel(nullptr), encoder(nullptr), dropBorder(nullptr)
 {
     setAcceptDrops(true);   // register this widget as a drop target (otherwise no drags are ever offered to it)
@@ -86,7 +112,43 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     stats->setWordWrap(true);
     stats->setFixedWidth(previewWidth);
 
-    // Beneath the stats: the CRF the "Encode" button re-encodes at, and the
+    // Beneath the stats: the resolution to encode at — width x height, always in
+    // the source's aspect ratio (editing one field moves the other), with the
+    // % buttons scaling both from the source. Pre-filled with the source's own
+    // size once its metadata arrives.
+    resControls = new QWidget(videoArea);
+    resControls->setObjectName("resControls");
+    QLabel *resLabel = new QLabel("Resolution", resControls);
+    widthSpin = new QSpinBox(resControls);
+    widthSpin->setObjectName("widthInput");
+    widthSpin->setRange(2, 16384);
+    widthSpin->setSingleStep(2);   // step by 2: the arrows alone can't make it odd
+    widthSpin->setFixedWidth(55);
+    QLabel *xTimes = new QLabel("x", resControls);
+    heightSpin = new QSpinBox(resControls);
+    heightSpin->setObjectName("heightInput");
+    heightSpin->setRange(2, 16384);
+    heightSpin->setSingleStep(2);
+    heightSpin->setFixedWidth(widthSpin->width());
+    QHBoxLayout *resRow = new QHBoxLayout(resControls);
+    resRow->setContentsMargins(0, 0, 0, 0);
+    resRow->addWidget(resLabel);
+    resRow->addWidget(widthSpin);
+    resRow->addWidget(xTimes);
+    resRow->addWidget(heightSpin);
+    for (const int pct : {100, 75, 50, 25}) {
+        QPushButton *scaleButton = new QPushButton(QStringLiteral("%1%").arg(pct), resControls);
+        scaleButton->setObjectName(QStringLiteral("scale%1").arg(pct));
+        scaleButton->setFixedWidth(40);
+        const int p = pct;
+        QObject::connect(scaleButton, &QPushButton::clicked, this, [this, p]() { applyScale(p); });
+        resRow->addWidget(scaleButton);
+    }
+    resRow->addStretch();
+    QObject::connect(widthSpin, &QSpinBox::valueChanged, this, &VideoToolsPage::onWidthChanged);
+    QObject::connect(heightSpin, &QSpinBox::valueChanged, this, &VideoToolsPage::onHeightChanged);
+
+    // Beneath the resolution: the CRF the "Encode" button re-encodes at, and the
     // button itself.
     crfControls = new QWidget(videoArea);
     crfControls->setObjectName("crfControls");
@@ -99,6 +161,7 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     QLabel *crfLabel = new QLabel("CRF", crfControls);
     QLabel *crfDefaultLabel = new QLabel("(default 23)", crfControls);
     QHBoxLayout *crfRow = new QHBoxLayout(crfControls);
+    crfRow->setContentsMargins(0, 0, 0, 0);
     crfRow->addWidget(crfLabel);
     crfRow->addWidget(crfEdit);
     crfRow->addWidget(crfDefaultLabel);
@@ -117,8 +180,10 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     cancelButton->setFixedSize(QSize(32, 32));
     cancelButton->setObjectName("cancelEncode");
     QObject::connect(cancelButton, &QPushButton::clicked, this, [this]() {
-        if (encoder)
-            encoder->kill();   // the finished handler then removes the partial output
+        if (encoder) {
+            encodeCanceled = true;   // this exit is ours, not an ffmpeg error to show
+            encoder->kill();         // the finished handler then removes the partial output
+        }
     });
     progressRow = new QWidget(videoArea);
     QHBoxLayout *progressLayout = new QHBoxLayout(progressRow);
@@ -167,13 +232,15 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     // The area under the box: preview, stats, CRF field, Encode button, and the
     // encode's conflict/progress/list rows.
     QVBoxLayout *area = new QVBoxLayout(videoArea);
-    area->addWidget(video);       // the player's frames, first under the box
-    area->addWidget(stats);       // and the stats list right under the player
-    area->addWidget(crfControls); // then the CRF field...
-    area->addWidget(encodeButton);   // ...and its Encode button
-    area->addWidget(encodeError);    // conflict line, hidden unless it has text
-    area->addWidget(progressRow);    // progress + cancel, only while encoding
-    area->addWidget(encodesLabel);   // one "CRF n: size" line per finished encode
+    area->setContentsMargins(0, 0, 0, 0);
+    area->addWidget(video);        // the player's frames, first under the box
+    area->addWidget(stats);        // and the stats list right under the player
+    area->addWidget(resControls);  // then the resolution to encode at...
+    area->addWidget(crfControls);  // ...and the CRF field...
+    area->addWidget(encodeButton); // ...and its Encode button
+    area->addWidget(encodeError);  // conflict line, hidden unless it has text
+    area->addWidget(progressRow);  // progress + cancel, only while encoding
+    area->addWidget(encodesLabel); // one "CRF n: size" line per finished encode
 
     QVBoxLayout *center = new QVBoxLayout();
     center->addWidget(content);
@@ -212,19 +279,25 @@ void VideoToolsPage::updatePreview()
 {
     const QString path = pathEdit->text();
     const QUrl source = QFileInfo(path).completeSuffix() == QLatin1String("mp4")
-                           ? QUrl::fromLocalFile(path) : QUrl();
+                            ? QUrl::fromLocalFile(path) : QUrl();
     if (source == player->source())
         return;   // nothing changed: don't restart the playback
 
     player->setSource(source);
 
     // Whatever video loads next starts with no encoded stats of its own; a freshly
-    // named file also can't be an overwrite yet.
+    // named file also can't be an overwrite yet. The previous file's resolution
+    // is forgotten, so its fields refill from the new video's metadata.
     if (encoder)
         encoder->kill();
     encodedLines.clear();
     encodesLabel->hide();
     encodeError->hide();
+    showDimensionError = false;
+    encodeCanceled = false;
+    srcW = 0;
+    srcH = 0;
+    resTouched = false;
     syncControls();
 
     if (source.isEmpty()) {
@@ -249,6 +322,18 @@ void VideoToolsPage::refreshStats()
     const QSize resolution = meta.value(QMediaMetaData::Resolution).toSize();
     const qint64 duration = player->duration();   // milliseconds
 
+    if (resolution.isValid()) {
+        srcW = resolution.width();
+        srcH = resolution.height();
+        if (!resTouched) {   // fresh load: prefill the source's own size in both fields
+            resSyncing = true;
+            widthSpin->setValue(srcW);
+            heightSpin->setValue(srcH);
+            resSyncing = false;
+            checkDimensionError();   // sources with odd dimensions say so as well
+        }
+    }
+
     const QString resolutionText =
         resolution.isValid() ? QStringLiteral("%1 \u00d7 %2").arg(resolution.width()).arg(resolution.height())
                              : QStringLiteral("\u2013");
@@ -256,10 +341,11 @@ void VideoToolsPage::refreshStats()
                        .arg(formatSize(bytes), resolutionText, formatDuration(duration)));
 }
 
-// Encode the loaded video at the entered CRF with ffmpeg, next to it as
-// <name>_crf<N>.mp4 — never overwritten. While encoding: the progress bar follows
-// ffmpeg's reported time and the X button kills the process; whatever finishes
-// (done, canceled, or failed) lands in the "CRF n: size" list beneath.
+// Encode the loaded video at the entered resolution and CRF with ffmpeg, next
+// to it as <name>_<W>x<H>_crf<N>.mp4 — never overwritten. While encoding: the
+// progress bar follows ffmpeg's reported time and the X button kills the
+// process; whatever finishes (done, canceled, or failed) lands in the "CRF n:
+// size" list beneath.
 void VideoToolsPage::startEncode()
 {
     if (encoder != nullptr)
@@ -267,21 +353,35 @@ void VideoToolsPage::startEncode()
 
     const QString path = pathEdit->text();
     const int crf = crfEdit->value();
+    const int width = widthSpin->value();
+    const int height = heightSpin->value();
     const QFileInfo info(path);
-    const QString target =
-        QDir(info.absolutePath()).filePath(info.completeBaseName() + QStringLiteral("_crf%1.mp4").arg(crf));
+    const QString target = QDir(info.absolutePath())
+                               .filePath(info.completeBaseName() +
+                                         QStringLiteral("_%1x%2_crf%3.mp4").arg(width).arg(height).arg(crf));
     if (QFileInfo::exists(target)) {   // never overwrite: same error as the image converter
+        encodeError->setText("File already exists");
         encodeError->show();
+        showDimensionError = false;
+        return;
+    }
+    if (width % 2 != 0 || height % 2 != 0) {   // odd dimensions can't be encoded: refuse before ffmpeg
+        checkDimensionError();
         return;
     }
     encodeError->hide();
+    showDimensionError = false;
 
     const qint64 totalMs = player->duration();   // known: the button is only clickable with a video loaded
+    encodeCanceled = false;
+    ffmpegLog.clear();
     encoder = new QProcess(this);
     QObject::connect(encoder, &QProcess::readyReadStandardError, this, [this, totalMs]() {
+        const QByteArray err = encoder->readAllStandardError();
+        ffmpegLog += QString::fromUtf8(err);
         static QRegularExpression timeRe(QStringLiteral("time=(\\d+):(\\d+):(\\d+)\\.(\\d{2})"));
         double seconds = 0;   // the last time= in ffmpeg's output is the current position
-        for (auto it = timeRe.globalMatch(encoder->readAllStandardError()); it.hasNext();) {
+        for (auto it = timeRe.globalMatch(err); it.hasNext();) {
             const auto m = it.next();
             seconds = m.captured(1).toDouble() * 3600 + m.captured(2).toDouble() * 60
                       + m.captured(3).toDouble() + m.captured(4).toDouble() / 100;
@@ -292,6 +392,7 @@ void VideoToolsPage::startEncode()
         }
     });
     QObject::connect(encoder, &QProcess::finished, this, [this, target, crf](int code, QProcess::ExitStatus) {
+        const bool canceled = encodeCanceled;
         encoder->deleteLater();
         encoder = nullptr;
         if (code == 0) {
@@ -300,16 +401,78 @@ void VideoToolsPage::startEncode()
             encodesLabel->show();
         } else {
             QFile::remove(target);   // canceled/failed: a partial file would block the next run
+            if (!canceled) {         // a failed encode says what went wrong, under Encode
+                encodeError->setText(ffmpegErrorMessage(ffmpegLog));
+                encodeError->show();
+                showDimensionError = false;
+            }
         }
         progressRow->hide();
         syncControls();
     });
 
-    encoder->start("ffmpeg", {"-y", "-i", path, "-c:v", "libx264", "-crf", QString::number(crf),
+    encoder->start("ffmpeg", {"-y", "-i", path, "-vf", QStringLiteral("scale=%1:%2").arg(width).arg(height),
+                              "-c:v", "libx264", "-crf", QString::number(crf),
                               "-c:a", "copy", target});
     progressBar->setValue(0);
     progressRow->show();
     syncControls();
+}
+
+// One of the resolution fields changed: the other follows, keeping the source's
+// aspect ratio. The guard stops the programmatic setting from bouncing back.
+void VideoToolsPage::onWidthChanged(int width)
+{
+    if (resSyncing || srcW == 0 || srcH == 0)
+        return;
+    resSyncing = true;
+    widthSpin->setSingleStep(width % 2 != 0 ? 1 : 2);   // odd: one nudge of the arrow gets back to even
+    heightSpin->setValue(evenRound(width * double(srcH) / srcW));
+    resSyncing = false;
+    resTouched = true;
+    checkDimensionError();   // a manual odd width shows the error under Encode
+}
+
+void VideoToolsPage::onHeightChanged(int height)
+{
+    if (resSyncing || srcW == 0 || srcH == 0)
+        return;
+    resSyncing = true;
+    heightSpin->setSingleStep(height % 2 != 0 ? 1 : 2);
+    widthSpin->setValue(evenRound(height * double(srcW) / srcH));
+    resSyncing = false;
+    resTouched = true;
+    checkDimensionError();
+}
+
+// The 100% / 75% / 50% / 25% buttons: both fields to that share of the source, even.
+void VideoToolsPage::applyScale(int percent)
+{
+    if (srcW == 0 || srcH == 0)
+        return;   // no metadata yet: nothing to scale from
+    resSyncing = true;
+    widthSpin->setValue(evenRound(srcW * percent / 100.0));
+    heightSpin->setValue(evenRound(srcH * percent / 100.0));
+    resSyncing = false;
+    resTouched = true;
+    checkDimensionError();
+}
+
+// Odd width or height can't be encoded: say so in red under Encode for as long
+// as it lasts — the message goes away again once both fields are even.
+void VideoToolsPage::checkDimensionError()
+{
+    const bool odd = srcW != 0 && srcH != 0
+                     && (widthSpin->value() % 2 != 0 || heightSpin->value() % 2 != 0);
+    if (odd) {
+        encodeError->setText("Width and height must be even");
+        encodeError->show();
+        showDimensionError = true;
+    } else if (showDimensionError) {
+        encodeError->hide();
+        encodeError->setText("File already exists");   // back to the default message
+        showDimensionError = false;
+    }
 }
 
 void VideoToolsPage::syncControls()

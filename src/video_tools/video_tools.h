@@ -13,11 +13,12 @@ class QResizeEvent;
 // file on it (or type/paste a path) and, if it is an .mp4, the video plays
 // below the box — muted, auto-playing, looping at the end. Only .mp4 is
 // supported for now; anything else leaves the preview empty. Everything below
-// the path box — preview, size / resolution / length stats, a CRF field and
-// an "Encode" button that re-encodes the video at that CRF with ffmpeg into
-// <name>_crf<N>.mp4 next to the original (progress bar + X while it runs, one
-// "CRF n: size" line per finished encode) — is one widget, shown/hidden as a
-// unit while a valid video is loaded.
+// the path box — preview, size / resolution / length stats, Resolution + CRF
+// fields, and an "Encode" button that re-encodes the video at that
+// resolution and CRF with ffmpeg into <name>_<W>x<H>_crf<N>.mp4 next to the
+// original (progress bar + X while it runs, one "CRF n: size" line per
+// finished encode) — is one widget, shown/hidden as a unit while a valid
+// video is loaded.
 class QAudioOutput;
 class QFrame;
 class QLabel;
@@ -49,6 +50,10 @@ private:
     void refreshStats();    // fill the stats list from the current file + player
     void startEncode();     // encode the loaded video at the entered CRF, next to it
     void syncControls();   // Enable/Disable state of Encode / Path box relative to the running encode
+    void onWidthChanged(int width);   // either resolution field changed: keep the source's aspect ratio
+    void onHeightChanged(int height);
+    void applyScale(int percent);   // set both fields to <percent>% of the source, even-rounded
+    void checkDimensionError();   // odd width/height -> the red line under Encode (even again -> gone)
 
     QLineEdit *pathEdit;
     QAudioOutput *audioOut;   // The sound of the video is routed here — muted, so it never comes out loud
@@ -56,6 +61,15 @@ private:
     QWidget *videoArea;   // everything below the path box: shown/hidden as one unit
     QVideoWidget *video;    // the preview: the video's frames, in videoArea
     QLabel *stats;          // size / resolution / length list beneath the player
+    QWidget *resControls;   // the "Resolution [w] x [h]  75% 50% 25%" row above the CRF field
+    QSpinBox *widthSpin;
+    QSpinBox *heightSpin;
+    int srcW = 0, srcH = 0;    // source video's W x H (from metadata), aspect anchor for both fields
+    bool resTouched = false;   // the user (or a %) changed the fields: stop auto-filling from metadata
+    bool resSyncing = false;   // one field is being set programmatically: don't recompute back
+    bool showDimensionError = false;   // the red line currently carries the even-dimension message
+    bool encodeCanceled = false;   // this encode's exit is a user cancel, not an ffmpeg error
+    QString ffmpegLog;         // stderr of the running encode, for showing its errors under Encode
     QWidget *crfControls;   // the "CRF [n]" row under the stats
     QSpinBox *crfEdit;   // CRF for "Encode": x264's range 0-51, steppable up/down
     QPushButton *encodeButton;   // start a re-encode of the loaded video at that CRF
