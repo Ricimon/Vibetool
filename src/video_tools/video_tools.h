@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 #include <QWidget>
 
 class QDragEnterEvent;
@@ -11,12 +12,20 @@ class QResizeEvent;
 // "Video tools" sub-page. A path box sits in the middle of the page; drop a
 // file on it (or type/paste a path) and, if it is an .mp4, the video plays
 // below the box — muted, auto-playing, looping at the end. Only .mp4 is
-// supported for now; anything else leaves the preview empty.
+// supported for now; anything else leaves the preview empty. Everything below
+// the path box — preview, size / resolution / length stats, a CRF field and
+// an "Encode" button that re-encodes the video at that CRF with ffmpeg into
+// <name>_crf<N>.mp4 next to the original (progress bar + X while it runs, one
+// "CRF n: size" line per finished encode) — is one widget, shown/hidden as a
+// unit while a valid video is loaded.
 class QAudioOutput;
 class QFrame;
 class QLabel;
 class QLineEdit;
 class QMediaPlayer;
+class QProcess;
+class QProgressBar;
+class QPushButton;
 class QVideoWidget;
 
 class VideoToolsPage : public QWidget
@@ -37,11 +46,24 @@ protected:
 private:
     void updatePreview();   // play what the box names (if it is an .mp4), or stop
     void refreshStats();    // fill the stats list from the current file + player
+    void startEncode();     // encode the loaded video at the entered CRF, next to it
+    void syncControls();   // Enable/Disable state of Encode / Path box relative to the running encode
 
     QLineEdit *pathEdit;
-    QAudioOutput *audioOut;   // the video's sound is routed here — muted, so it never comes out loud
+    QAudioOutput *audioOut;   // The sound of the video is routed here — muted, so it never comes out loud
     QMediaPlayer *player;   // owns playback; renders into `video`
-    QVideoWidget *video;    // the preview: the video's frames, shown beneath the path box
-    QLabel *stats;          // size / resolution / length / bitrate list beneath the player
+    QWidget *videoArea;   // everything below the path box: shown/hidden as one unit
+    QVideoWidget *video;    // the preview: the video's frames, in videoArea
+    QLabel *stats;          // size / resolution / length list beneath the player
+    QWidget *crfControls;   // the "CRF [n]" row under the stats
+    QLineEdit *crfEdit;    // CRF for "Encode" (x264's range 0-51)
+    QPushButton *encodeButton;   // start a re-encode of the loaded video at that CRF
+    QWidget *progressRow;   // progress bar + square X (cancel), shown only while encoding
+    QProgressBar *progressBar;
+    QPushButton *cancelButton;   // kills the running encode
+    QLabel *encodeError;   // red "File already exists" — same as image converter's save error
+    QLabel *encodesLabel;   // one line per finished encode: "CRF n: size"
+    QProcess *encoder;      // the running ffmpeg, null when idle
+    QStringList encodedLines;   // lines for encodesLabel, cleared when a new video is loaded
     QFrame *dropBorder;    // blue frame drawn above everything while a drag hovers (hidden otherwise)
 };

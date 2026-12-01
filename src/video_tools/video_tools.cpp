@@ -3,14 +3,22 @@
 #include <QAudioOutput>
 #include <QDragEnterEvent>
 #include <QDragLeaveEvent>
+#include <QDir>
 #include <QDropEvent>
+#include <QFile>
 #include <QFileInfo>
 #include <QFrame>
+#include <QHBoxLayout>
+#include <QIntValidator>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
 #include <QMediaMetaData>
 #include <QMediaPlayer>
+#include <QProcess>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QRegularExpression>
 #include <QResizeEvent>
 #include <QVideoWidget>
 #include <QVBoxLayout>
@@ -45,8 +53,10 @@ const int previewHeight = 200;
 // preview while the box names an .mp4. Navigation (the "Home" button) is owned
 // by main.cpp, which renders it above the pages.
 VideoToolsPage::VideoToolsPage(QWidget *parent)
-    : QWidget(parent), pathEdit(nullptr), audioOut(nullptr), player(nullptr), video(nullptr),
-      stats(nullptr), dropBorder(nullptr)
+    : QWidget(parent), pathEdit(nullptr), audioOut(nullptr), player(nullptr), videoArea(nullptr),
+      video(nullptr), stats(nullptr), crfControls(nullptr), crfEdit(nullptr), encodeButton(nullptr),
+      progressRow(nullptr), progressBar(nullptr),
+      cancelButton(nullptr), encodeError(nullptr), encodesLabel(nullptr), encoder(nullptr), dropBorder(nullptr)
 {
     setAcceptDrops(true);   // register this widget as a drop target (otherwise no drags are ever offered to it)
     QLabel *content = new QLabel("Video tools", this);
@@ -57,21 +67,74 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     pathEdit = new QLineEdit(this);
     pathEdit->setPlaceholderText("Drag a file here");
 
+    // Everything below the path box sits in one widget so the whole area can be
+    // shown/hidden as a unit: no valid video -> no preview, stats or encode UI.
+    videoArea = new QWidget(this);
+    videoArea->setObjectName("videoArea");
+
     // The preview plays into this widget; the player decodes next to it.
-    video = new QVideoWidget(this);
+    video = new QVideoWidget(videoArea);
     video->setFixedSize(QSize(previewWidth, previewHeight));
-    video->hide();   // no path yet -> no preview: an empty QVideoWidget would just paint a black box
     // The player has no mouse UI of its own (no controls by design): let every drag
     // that lands on it reach the page's drop handler instead.
     video->setAttribute(Qt::WA_TransparentForMouseEvents);
     // The list of stats about the current video, beneath the player: file size,
-    // resolution, length, bitrate. Shown only while a valid path is previewed.
-    stats = new QLabel(this);
+    // resolution, length.
+    stats = new QLabel(videoArea);
     stats->setObjectName("videoStats");
     stats->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     stats->setWordWrap(true);
     stats->setFixedWidth(previewWidth);
-    stats->hide();
+
+    // Beneath the stats: the CRF the "Encode" button re-encodes at, and the
+    // button itself.
+    crfControls = new QWidget(videoArea);
+    crfControls->setObjectName("crfControls");
+    crfEdit = new QLineEdit(crfControls);
+    crfEdit->setObjectName("crfInput");
+    crfEdit->setValidator(new QIntValidator(0, 51, this));   // x264's CRF range
+    crfEdit->setText("23");   // x264's own default
+    crfEdit->setFixedWidth(80);
+    QLabel *crfLabel = new QLabel("CRF", crfControls);
+    QHBoxLayout *crfRow = new QHBoxLayout(crfControls);
+    crfRow->addWidget(crfLabel);
+    crfRow->addWidget(crfEdit);
+    crfRow->addStretch();   // keep "CRF [n]" together, left-aligned like the stats above
+
+    encodeButton = new QPushButton("Encode", videoArea);
+    encodeButton->setObjectName("encodeButton");
+    encodeButton->setEnabled(false);   // grayed until a video is loaded and no encode runs
+    QObject::connect(encodeButton, &QPushButton::clicked, this, [this]() { startEncode(); });
+
+    // The progress row exists only while an encode runs: the bar plus a square X that cancels.
+    progressBar = new QProgressBar(this);
+    progressBar->setObjectName("progressBar");
+    progressBar->setFixedHeight(32);
+    cancelButton = new QPushButton("X", this);
+    cancelButton->setFixedSize(QSize(32, 32));
+    cancelButton->setObjectName("cancelEncode");
+    QObject::connect(cancelButton, &QPushButton::clicked, this, [this]() {
+        if (encoder)
+            encoder->kill();   // the finished handler then removes the partial output
+    });
+    progressRow = new QWidget(videoArea);
+    QHBoxLayout *progressLayout = new QHBoxLayout(progressRow);
+    progressLayout->setContentsMargins(0, 0, 0, 0);
+    progressLayout->addWidget(progressBar);
+    progressLayout->addWidget(cancelButton);
+    progressRow->hide();
+
+    // The red conflict line and the finished-encode list, same style as the image converter.
+    encodeError = new QLabel(videoArea);
+    encodeError->setObjectName("encodeError");
+    encodeError->setText("File already exists");
+    encodeError->setStyleSheet("color: red;");
+    encodeError->hide();
+    encodesLabel = new QLabel(videoArea);
+    encodesLabel->setObjectName("encodedStats");
+    encodesLabel->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    encodesLabel->hide();
+
     // The video's sound never comes out: the audio is routed to a muted output.
     // (Qt 6.4's QMediaPlayer has no volume/mute of its own.)
     audioOut = new QAudioOutput(this);   // default device
@@ -87,24 +150,33 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     QObject::connect(pathEdit, &QLineEdit::textChanged, this, [this]() { updatePreview(); });
 
     // The stats list follows whatever the file and the player report: resolution
-    // and bitrate arrive as metadata, length as duration, size is read from disk.
+    // arrives as metadata, length as duration, size is read from disk.
     QObject::connect(player, &QMediaPlayer::metaDataChanged, this, [this]() { refreshStats(); });
     QObject::connect(player, &QMediaPlayer::durationChanged, this, [this](qint64) { refreshStats(); });
 
-    // If the file turns out to be unplayable once playback starts, remove the
-    // preview and its stats rather than leaving a black box in their place.
+    // If the file turns out to be unplayable once playback starts, remove the whole
+    // area rather than leaving a black box in its place.
     QObject::connect(player, &QMediaPlayer::errorChanged, this, [this]() {
-        if (player->error() != QMediaPlayer::NoError) {
-            video->hide();
-            stats->hide();
-        }
+        if (player->error() != QMediaPlayer::NoError)
+            videoArea->hide();
     });
+
+    // The area under the box: preview, stats, CRF field, Encode button, and the
+    // encode's conflict/progress/list rows.
+    QVBoxLayout *area = new QVBoxLayout(videoArea);
+    area->addWidget(video);       // the player's frames, first under the box
+    area->addWidget(stats);       // and the stats list right under the player
+    area->addWidget(crfControls); // then the CRF field...
+    area->addWidget(encodeButton);   // ...and its Encode button
+    area->addWidget(encodeError);    // conflict line, hidden unless it has text
+    area->addWidget(progressRow);    // progress + cancel, only while encoding
+    area->addWidget(encodesLabel);   // one "CRF n: size" line per finished encode
 
     QVBoxLayout *center = new QVBoxLayout();
     center->addWidget(content);
     center->addWidget(pathEdit);
-    center->addWidget(video);    // beneath the path box, per layout order
-    center->addWidget(stats);    // and the stats list right under the player
+    center->addWidget(videoArea);   // everything below the box, as one unit
+    videoArea->hide();              // nothing under the box until a video is named
 
     QVBoxLayout *layout = new QVBoxLayout(this);
     layout->addLayout(center);      // ...the title + path box (fixed height)...
@@ -143,22 +215,28 @@ void VideoToolsPage::updatePreview()
 
     player->setSource(source);
 
+    // Whatever video loads next starts with no encoded stats of its own; a freshly
+    // named file also can't be an overwrite yet.
+    if (encoder)
+        encoder->kill();
+    encodedLines.clear();
+    encodesLabel->hide();
+    encodeError->hide();
+    syncControls();
+
     if (source.isEmpty()) {
         player->stop();
-        video->hide();   // no valid path -> there is simply no preview
-        stats->hide();
+        videoArea->hide();   // no valid path -> nothing under the box: no preview, stats or encode UI
         return;
     }
 
-    video->show();
-    stats->show();
+    videoArea->show();
     refreshStats();   // file size is known right away; the rest arrives with metadata
     player->play();   // auto-play from the start, whatever the current position is
 }
 
-// The stats list beneath the player. Bitrate is taken from the media metadata
-// when the backend reports one (the Windows backend does); otherwise it is
-// computed as the whole-file average (size / length), which is always available.
+// The stats list beneath the player: file size, resolution (from the media
+// metadata) and length — each as soon as it is known.
 void VideoToolsPage::refreshStats()
 {
     const QUrl source = player->source();
@@ -173,6 +251,69 @@ void VideoToolsPage::refreshStats()
                              : QStringLiteral("\u2013");
     stats->setText(QStringLiteral("Size: %1\nResolution: %2\nLength: %3")
                        .arg(formatSize(bytes), resolutionText, formatDuration(duration)));
+}
+
+// Encode the loaded video at the entered CRF with ffmpeg, next to it as
+// <name>_crf<N>.mp4 — never overwritten. While encoding: the progress bar follows
+// ffmpeg's reported time and the X button kills the process; whatever finishes
+// (done, canceled, or failed) lands in the "CRF n: size" list beneath.
+void VideoToolsPage::startEncode()
+{
+    if (encoder != nullptr)
+        return;   // one encode at a time
+
+    const QString path = pathEdit->text();
+    const int crf = crfEdit->text().toInt();
+    const QFileInfo info(path);
+    const QString target =
+        QDir(info.absolutePath()).filePath(info.completeBaseName() + QStringLiteral("_crf%1.mp4").arg(crf));
+    if (QFileInfo::exists(target)) {   // never overwrite: same error as the image converter
+        encodeError->show();
+        return;
+    }
+    encodeError->hide();
+
+    const qint64 totalMs = player->duration();   // known: the button is only clickable with a video loaded
+    encoder = new QProcess(this);
+    QObject::connect(encoder, &QProcess::readyReadStandardError, this, [this, totalMs]() {
+        static QRegularExpression timeRe(QStringLiteral("time=(\\d+):(\\d+):(\\d+)\\.(\\d{2})"));
+        double seconds = 0;   // the last time= in ffmpeg's output is the current position
+        for (auto it = timeRe.globalMatch(encoder->readAllStandardError()); it.hasNext();) {
+            const auto m = it.next();
+            seconds = m.captured(1).toDouble() * 3600 + m.captured(2).toDouble() * 60
+                      + m.captured(3).toDouble() + m.captured(4).toDouble() / 100;
+        }
+        if (seconds > 0 && totalMs > 0) {
+            const double pct = seconds * 1000.0 / totalMs * 100;
+            progressBar->setValue(int(qBound(0.0, pct, 100.0)));
+        }
+    });
+    QObject::connect(encoder, &QProcess::finished, this, [this, target, crf](int code, QProcess::ExitStatus) {
+        encoder->deleteLater();
+        encoder = nullptr;
+        if (code == 0) {
+            encodedLines.append(QStringLiteral("CRF %1: %2").arg(crf).arg(formatSize(QFileInfo(target).size())));
+            encodesLabel->setText(encodedLines.join('\n'));
+            encodesLabel->show();
+        } else {
+            QFile::remove(target);   // canceled/failed: a partial file would block the next run
+        }
+        progressRow->hide();
+        syncControls();
+    });
+
+    encoder->start("ffmpeg", {"-y", "-i", path, "-c:v", "libx264", "-crf", QString::number(crf),
+                              "-c:a", "copy", target});
+    progressBar->setValue(0);
+    progressRow->show();
+    syncControls();
+}
+
+void VideoToolsPage::syncControls()
+{
+    const bool idle = encoder == nullptr;
+    encodeButton->setEnabled(idle && !player->source().isEmpty());
+    pathEdit->setEnabled(idle);   // don't switch the video out from under a running encode
 }
 
 // A drag hovers over the page: accept it if it carries file URLs,

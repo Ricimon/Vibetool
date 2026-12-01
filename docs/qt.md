@@ -9,6 +9,9 @@ class, pump messages, reposition on resize) is done for you by three Qt classes:
 
 Needs: Qt6, CMake, a C/C++ compiler, and Perl — Perl is only used by
 `libs/aom` to generate its constant tables (Windows: `winget install ActiveState.Perl`).
+The "Video tools" Encode button shells out to `ffmpeg`, so it must be on PATH
+(Windows: `winget install Gyan.FFmpeg`) — without it, encodes fail and their
+partial output is removed.
 
 Qt must include the multimedia modules: `CMakeLists.txt` links
 `Qt6::Widgets`, `Qt6::Multimedia`, and `Qt6::MultimediaWidgets`. On Windows
