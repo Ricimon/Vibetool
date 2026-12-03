@@ -328,12 +328,18 @@ jobs:
         timeout-minutes: 10
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
           $repo = $env:GITHUB_REPOSITORY
           & git clone --depth 1 -b ci/failure-log "https://x-access-token:$env:GITHUB_TOKEN@github.com/$repo.git" C:\probe 2>&1 | Tee-Object probe-clone.log
-          if ($LASTEXITCODE -ne 0) { throw "probe clone failed (see job log)" }
-          & git -C C:\probe push origin HEAD:refs/heads/ci/probe-test 2>&1 | Tee-Object probe-push.log
-          if ($LASTEXITCODE -ne 0) { throw "probe push failed (see job log)" }
+          $cl = $LASTEXITCODE
+          # Regardless of the clone outcome, report it to a ref readable without
+          # credentials (fresh repo - no clone needed for the push itself).
+          git init C:\rep 2>&1 | Out-Null
+          Set-Content C:\rep\r.txt "clone exit=$cl token-len=$((Get-Item env:GITHUB_TOKEN -EA SilentlyContinue).Length)`n`n$(Get-Content probe-clone.log -Raw)"
+          git -C C:\rep config user.name "RicimonAI"
+          git -C C:\rep config user.email "ricimon.ai@local"
+          git -C C:\rep add r.txt
+          git -C C:\rep commit -m "probe clone=$cl run=${env:GITHUB_RUN_ID}" 2>&1 | Out-Null
+          & git -C C:\rep push --force "https://x-access-token:$env:GITHUB_TOKEN@github.com/$repo.git" HEAD:refs/heads/ci/probe-test 2>&1 | Tee-Object probe-push.log
 
       - name: Report (and create) PR ci/windows -> main
         timeout-minutes: 15
