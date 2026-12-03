@@ -216,15 +216,18 @@ jobs:
           $env:Path = "$env:QT_PREFIX\Library\bin;$env:Path"
           # Tee keeps the console output AND saves it for failure reporting (job
           # logs are only readable with credentials).
-          # VS generator: a bare Ninja configure picks up C:\mingw64 (Strawberry)
-          # from PATH, and conda Qt is MSVC-ABI — so MSVC via the VS generator.
-          cmake -G "Visual Studio 17 2022" -S libs -B libs/build *>&1 | Tee-Object -FilePath libs-configure.log
+          # MinGW (C:\mingw64, Strawberry) is on PATH and hijacks Ninja configures;
+          # strip it so CMake's own vswhere-based MSVC detection wins (version-
+          # agnostic — the image's VS version is not pinned here). conda Qt is
+          # MSVC-ABI, so MSVC is required.
+          $env:Path = ($env:Path -split ';' | Where-Object { $_ -notmatch 'mingw|strawberry' }) -join ';'
+          cmake -G Ninja -S libs -B libs/build -DCMAKE_BUILD_TYPE=Release *>&1 | Tee-Object -FilePath libs-configure.log
           if ($LASTEXITCODE -ne 0) { throw "libs configure failed with $LASTEXITCODE" }
-          cmake --build libs/build --config Release *>&1 | Tee-Object -FilePath libs-build.log
+          cmake --build libs/build *>&1 | Tee-Object -FilePath libs-build.log
           if ($LASTEXITCODE -ne 0) { throw "libs build failed with $LASTEXITCODE" }
-          cmake -G "Visual Studio 17 2022" -S . -B build -DCMAKE_PREFIX_PATH=$env:QT_PREFIX *>&1 | Tee-Object -FilePath app-configure.log
+          cmake -G Ninja -S . -B build -DCMAKE_PREFIX_PATH=$env:QT_PREFIX -DCMAKE_BUILD_TYPE=Release *>&1 | Tee-Object -FilePath app-configure.log
           if ($LASTEXITCODE -ne 0) { throw "app configure failed with $LASTEXITCODE" }
-          cmake --build build --config Release *>&1 | Tee-Object -FilePath app-build.log
+          cmake --build build *>&1 | Tee-Object -FilePath app-build.log
           if ($LASTEXITCODE -ne 0) { throw "app build failed with $LASTEXITCODE" }
 
       - name: Upload build output (exes + deployed Qt DLLs)
