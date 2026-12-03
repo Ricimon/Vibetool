@@ -282,16 +282,13 @@ jobs:
           $repo = $env:GITHUB_REPOSITORY
           # Note: -Headers takes the whole hashtable; splatting it as @headers
           # binds the keys as parameter names and fails (no -Accept parameter).
-          $headers = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; Accept = "application/vnd.github+json" }
-          # TEMP DIAGNOSTIC (one run): is the job token present and does GitHub accept it?
-          $tl = 0; if ($env:GITHUB_TOKEN) { $tl = $env:GITHUB_TOKEN.Length }
-          Write-Host "diag token-len=$tl prefix=$(if ($tl -ge 12) { $env:GITHUB_TOKEN.Substring(0,12) } else { '<none>' })"
-          try {
-            $me = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/user"
-            Write-Host "diag /user OK login=$($me.login)"
-          } catch {
-            Write-Host "diag /user FAILED: $_"
-          }
+          # GITHUB_TOKEN is the normal source; this runner image delivered it
+          # empty, so fall back to the PR_CREATOR_TOKEN repo secret when set.
+          # With neither, skip instead of failing: there is nothing to retry.
+          $token = $env:GITHUB_TOKEN
+          if (-not $token) { $token = (Get-Item env:PR_CREATOR_TOKEN -ErrorAction SilentlyContinue).Value }
+          if (-not $token) { Write-Host "No token available (empty GITHUB_TOKEN, no PR_CREATOR_TOKEN secret) - skipping PR creation."; exit 0 }
+          $headers = @{ Authorization = "Bearer $token"; Accept = "application/vnd.github+json" }
           $existing = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repo/pulls?head=${env:GITHUB_REPOSITORY_OWNER}:ci/windows&state=open"
           if (@($existing).Count -gt 0) { Write-Host "PR # $($existing[0].number) already open — nothing to do."; exit 0 }
           $body = @{
