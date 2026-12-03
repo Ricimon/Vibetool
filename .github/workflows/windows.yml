@@ -279,6 +279,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          try {
           $repo = $env:GITHUB_REPOSITORY
           $api = "https://api.github.com/repos/$repo"
           $headers = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; Accept = "application/vnd.github+json" }
@@ -292,5 +293,18 @@ jobs:
           } | ConvertTo-Json
           $pr = Invoke-RestMethod @headers -Method Post -Uri "$api/pulls" -Body $body -ContentType 'application/json'
           Write-Host "Opened PR # $($pr.number): $($pr.html_url)"
+          } catch {
+            # Self-report: commit the error to ci/failure-log (same pattern as the
+            # build job — job logs are unreadable anonymously).
+            $err = "$_`n$($_.ScriptStackTrace)"
+            try {
+              git clone --depth 1 -b ci/failure-log "https://x-access-token:$env:GITHUB_TOKEN@github.com/$repo.git" C:\opr-clone 2>&1 | Out-Null
+              Set-Content -Path (Join-Path C:\opr-clone 'open-pr-diag.txt') -Value "open-pr failed on $repo at $(Get-Date -Format s)`n`n$err"
+              git -C C:\opr-clone add open-pr-diag.txt
+              git -C C:\opr-clone commit -m "open-pr failure ${env:GITHUB_RUN_ID}" | Out-Null
+              git -C C:\opr-clone push origin HEAD:refs/heads/ci/failure-log 2>&1 | Out-Null
+            } catch { Write-Host "diag publish failed too: $_" }
+            throw
+          }
 
 
