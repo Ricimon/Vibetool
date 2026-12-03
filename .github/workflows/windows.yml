@@ -85,13 +85,15 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $env:Path = "$env:QT_PREFIX\bin;$env:Path"
-          cmake -G Ninja -S libs -B libs/build
+          # Tee keeps the console output AND saves it for report-failure (job logs
+          # are only readable with credentials).
+          cmake -G Ninja -S libs -B libs/build *>&1 | Tee-Object -FilePath libs-configure.log
           if ($LASTEXITCODE -ne 0) { throw "libs configure failed with $LASTEXITCODE" }
-          cmake --build libs/build
+          cmake --build libs/build *>&1 | Tee-Object -FilePath libs-build.log
           if ($LASTEXITCODE -ne 0) { throw "libs build failed with $LASTEXITCODE" }
-          cmake -G Ninja -S . -B build -DCMAKE_PREFIX_PATH=$env:QT_PREFIX
+          cmake -G Ninja -S . -B build -DCMAKE_PREFIX_PATH=$env:QT_PREFIX *>&1 | Tee-Object -FilePath app-configure.log
           if ($LASTEXITCODE -ne 0) { throw "app configure failed with $LASTEXITCODE" }
-          cmake --build build
+          cmake --build build *>&1 | Tee-Object -FilePath app-build.log
           if ($LASTEXITCODE -ne 0) { throw "app build failed with $LASTEXITCODE" }
 
       - name: Upload build output (exes + deployed Qt DLLs)
@@ -151,9 +153,11 @@ jobs:
           $diag += "windeployqt present: $(Test-Path 'C:\Qt\6.4.2\msvc2019_64\bin\windeployqt.exe')`n"
           $diag += "Qt dir size (GB): $([math]::Round(((Get-ChildItem C:\Qt -Recurse -ErrorAction SilentlyContinue | Measure-Object Length).Sum / 1GB), 2))`n"
           $diag += (cmake --version *>&1) + "`n"
-          if (Test-Path install.log) {
-            $diag += "`n--- install.log (tail 60) ---`n"
-            $diag += (Get-Content install.log -Tail 60) -join "`n"
+          foreach ($log in @('install.log', 'libs-configure.log', 'libs-build.log', 'app-configure.log')) {
+            if (Test-Path $log) {
+              $diag += "`n--- $log (tail 80) ---`n"
+              $diag += (Get-Content $log -Tail 80) -join "`n"
+            }
           }
           Set-Content failure-diag.txt $diag
           git config user.name "RicimonAI"
