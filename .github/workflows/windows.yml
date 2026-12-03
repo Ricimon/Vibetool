@@ -73,6 +73,10 @@ jobs:
           # No conda/mamba: the exact Qt6 6.7.3 set (from a local win-64 solve) is
           # pinned and fetched as plain files, then extracted into C:\Qt by the
           # runner's libarchive tar (handles .conda zstd and legacy .tar.bz2).
+          # install-trace.log is written on every path (progress + errors) and is
+          # committed to ci/failure-log by the publish step.
+          try {
+          "install start $(Get-Date -Format s)" | Out-File install-trace.log
           $pkgs = @(
             'noarch/ca-certificates-2026.11.20-h4c7d964_0.conda',
             'noarch/font-ttf-dejavu-sans-mono-2.37-hab24e00_0.tar.bz2',
@@ -144,19 +148,26 @@ jobs:
           foreach ($p in $pkgs) {
             $fn = Split-Path $p -Leaf
             if (Test-Path "C:\pkgs\$fn") { continue }
-            & curl.exe -fsSL --retry 3 --retry-delay 5 -o "C:\pkgs\$fn" "https://conda.anaconda.org/conda-forge/$p" *>&1 | Tee-Object -FilePath qt-install.log -Append
-            if ($LASTEXITCODE -ne 0) { throw "download failed for $p (curl $LASTEXITCODE)" }
+            $out = & curl.exe -fsSL --retry 3 --retry-delay 5 -o "C:\pkgs\$fn" "https://conda.anaconda.org/conda-forge/$p" 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "download failed for $p (curl $LASTEXITCODE): $($out -join ' | ')" }
           }
+          "downloaded all $($pkgs.Count) files $(Get-Date -Format s)" | Add-Content install-trace.log
           New-Item -ItemType Directory -Force C:\Qt | Out-Null
           foreach ($p in $pkgs) {
             $fn = Split-Path $p -Leaf
-            & tar.exe -xf "C:\pkgs\$fn" -C C:\Qt *>&1 | Tee-Object -FilePath qt-install.log -Append
-            if ($LASTEXITCODE -ne 0) { throw "extract failed for $p (tar $LASTEXITCODE)" }
+            $out = & tar.exe -xf "C:\pkgs\$fn" -C C:\Qt 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "extract failed for $p (tar $LASTEXITCODE): $($out -join ' | ')" }
           }
+          "extracted all $($pkgs.Count) packages $(Get-Date -Format s)" | Add-Content install-trace.log
           Remove-Item -Recurse -Force C:\pkgs
           # The app's CMake looks for windeployqt; conda ships windeployqt6.
           Copy-Item 'C:\Qt\Library\bin\windeployqt6.exe' 'C:\Qt\Library\bin\windeployqt.exe' -Force
           if (-not (Test-Path 'C:\Qt\Library\bin\windeployqt.exe')) { throw 'windeployqt missing after extract' }
+          "install done $(Get-Date -Format s)" | Add-Content install-trace.log
+          } catch {
+            "$_ `n$($_.ScriptStackTrace)" | Add-Content install-trace.log -ErrorAction SilentlyContinue
+            throw
+          }
 
       - name: Store cached Qt
         if: steps.qt-cache.outputs.cache-hit != 'true'
@@ -202,7 +213,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $diag = @("run=${{ github.run_id }} at $(Get-Date -Format s)")
-          foreach ($l in @('qt-install.log', 'qt-install-err.log', 'libs-configure.log', 'libs-build.log', 'app-configure.log')) {
+          foreach ($l in @('install-trace.log', 'libs-configure.log', 'libs-build.log', 'app-configure.log')) {
             if (Test-Path $l) {
               $diag += "`n=== $l (tail 120) ==="
               $diag += Get-Content $l -Tail 120
