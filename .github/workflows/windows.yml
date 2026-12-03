@@ -1,13 +1,13 @@
 # Builds both vibetool executables on a Windows runner, mirroring the
 # .vscode/tasks.json flow: decoder libs first (libs/ -> libs/build), then the app.
-# A push to ci/windows drives build + verification: on green, open-pr opens the
-# PR; on failure, report-failure commits the installer log to ci/failure-log,
-# which is readable in the web UI without any credentials.
+# Qt and the compiler come from the runner's MSYS2 (MinGW - the same toolchain
+# as local development). On green, open-pr opens the PR; on failure, the build
+# logs are committed to ci/failure-log.
 name: Build Windows
 
 on:
-  # Pushes are scoped to ci/windows: main builds via the pull_request events
-  # (including merged closes), and the reporting branch must never retrigger.
+  # Pushes are scoped to ci/windows: main builds via the pull_request events,
+  # and the reporting branch must never retrigger.
   push:
     branches: [ci/windows]
   pull_request:
@@ -20,22 +20,14 @@ concurrency:
 permissions:
   contents: read
   pull-requests: write
-  actions: write
-
-# conda-forge (win-64, MSVC ABI) is the Qt source in CI: its Multimedia floor is
-# 6.7.1, so 6.7.x is the closest full set to the local 6.4.2 and installs from a
-# fast CDN in minutes — qt.io's online installer does not complete here at all.
-env:
-  QT_PREFIX: C:\Qt
 
 jobs:
   build-windows:
     runs-on: windows-latest
-    # Job-level permissions replace the workflow's for this job, so list everything
-    # this job needs explicitly.
+    # Job-level permissions replace the workflow's for this job.
     permissions:
       contents: write
-      actions: write
+    timeout-minutes: 45
 
     steps:
       - name: Check out (with pinned decoder submodules)
@@ -43,201 +35,34 @@ jobs:
         with:
           submodules: recursive
 
-      # Qt comes from conda-forge (MSVC ABI, win-64); once installed at C:\Qt
-      # the whole tree is cached so reruns don't pay for it again.
-      - name: Restore cached Qt
-        id: qt-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: C:\Qt
-          key: qt6-conda-win64
-
-      # A cached C:\Qt may be incomplete (a previous run died mid-install), so
-      # verify before trusting it; the install step runs whenever it is missing.
-      - name: Verify Qt install
-        id: qt-verify
+      # MinGW toolchain + Qt6 from MSYS2, as on a local machine. The Qt6 CMake
+      # config lands in C:\msys64\mingw64 (lib/cmake/Qt6, bin/windeployqt.exe).
+      - name: Install MinGW + Qt6 (MSYS2)
         shell: pwsh
         run: |
-          $ok = Test-Path 'C:\Qt\Library\bin\windeployqt6.exe'
-          if (-not $ok) { Write-Host 'Qt incomplete or absent - installing'; Remove-Item -Recurse -Force C:\Qt -ErrorAction SilentlyContinue }
-          "qt-ok=$ok" | Add-Content -Path $env:GITHUB_OUTPUT
+          & 'C:\msys64\usr\bin\bash.exe' -lc 'pacman -Sy --noconfirm mingw-w64-x86_64-gcc mingw-w64-x86_64-qt6-base mingw-w64-x86_64-qt6-multimedia'
+          if ($LASTEXITCODE -ne 0) { throw 'pacman install failed' }
 
-      # timeout-minutes is the hard stop: it kills the whole step process tree,
-      # whatever (miniforge installer OR mamba) is hanging inside.
-      - name: Install Qt (conda-forge qt6 6.7.x, MSVC)
-        if: steps.qt-verify.outputs.qt-ok != 'true'
-        timeout-minutes: 45
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          # No conda/mamba: the exact Qt6 6.7.3 set (from a local win-64 solve) is
-          # pinned and fetched as plain files, then extracted into C:\Qt by the
-          # runner's libarchive tar (handles .conda zstd and legacy .tar.bz2).
-          # install-trace.log is written on every path (progress + errors) and is
-          # committed to ci/failure-log by the publish step.
-          try {
-          "install start $(Get-Date -Format s)" | Out-File install-trace.log
-          $pkgs = @(
-            'noarch/ca-certificates-2026.11.20-h4c7d964_0.conda',
-            'noarch/font-ttf-dejavu-sans-mono-2.37-hab24e00_0.tar.bz2',
-            'noarch/font-ttf-inconsolata-3.000-h77eed37_0.tar.bz2',
-            'noarch/font-ttf-source-code-pro-2.038-h77eed37_0.tar.bz2',
-            'noarch/font-ttf-ubuntu-0.83-h77eed37_4.conda',
-            'noarch/fonts-conda-ecosystem-1-0.tar.bz2',
-            'noarch/fonts-conda-forge-1-hc364b38_1.conda',
-            'win-64/aom-3.9.1-he0c23c2_0.conda',
-            'win-64/bzip2-1.0.8-h0ad9c76_10.conda',
-            'win-64/cairo-1.18.4-h5782bbf_0.conda',
-            'win-64/dav1d-1.2.1-hcfcfb64_0.conda',
-            'win-64/double-conversion-3.3.1-he0c23c2_0.conda',
-            'win-64/ffmpeg-7.1.1-gpl_haf9914b_907.conda',
-            'win-64/fontconfig-2.18.4-hbf4c354_0.conda',
-            'win-64/freetype-2.15.0-h57928b3_0.conda',
-            'win-64/fribidi-1.0.18-hfd05255_0.conda',
-            'win-64/gdk-pixbuf-2.42.12-hed59a49_0.conda',
-            'win-64/graphite2-1.3.15-h5112557_1.conda',
-            'win-64/harfbuzz-11.2.1-h8796e6f_0.conda',
-            'win-64/icu-75.1-he0c23c2_0.conda',
-            'win-64/krb5-1.21.3-hdf4eb48_0.conda',
-            'win-64/lame-3.100-hcfcfb64_1003.tar.bz2',
-            'win-64/lerc-4.3.0-hd936e49_0.conda',
-            'win-64/libclang13-22.1.8-default_ha2db4b5_2.conda',
-            'win-64/libdeflate-1.26-h1a1d4e4_0.conda',
-            'win-64/libexpat-2.11.0-h5461014_0.conda',
-            'win-64/libffi-3.4.6-h537db12_1.conda',
-            'win-64/libfreetype-2.15.0-h57928b3_0.conda',
-            'win-64/libfreetype6-2.15.0-h4182333_0.conda',
-            'win-64/libglib-2.84.1-h7025463_0.conda',
-            'win-64/libiconv-1.18-hc1393d2_3.conda',
-            'win-64/libintl-0.22.5-h5728263_4.conda',
-            'win-64/libjpeg-turbo-3.2.1-hfd05255_0.conda',
-            'win-64/liblzma-5.8.3-hfd05255_1.conda',
-            'win-64/libogg-1.3.5-h2466b09_1.conda',
-            'win-64/libopus-1.6.1-h6a83c73_1.conda',
-            'win-64/libpng-1.6.59-hdc8cecf_0.conda',
-            'win-64/librsvg-2.58.4-h5ce5fed_3.conda',
-            'win-64/libsqlite-3.54.1-hf5d6505_101.conda',
-            'win-64/libtiff-4.7.2-hef6d50c_2.conda',
-            'win-64/libusb-1.0.30-h6a83c73_1.conda',
-            'win-64/libvorbis-1.3.7-h5112557_2.conda',
-            'win-64/libvulkan-loader-1.4.363.0-h477610d_0.conda',
-            'win-64/libwebp-base-1.6.0-h4d5522a_1.conda',
-            'win-64/libxml2-2.13.9-h741aa76_0.conda',
-            'win-64/libzlib-1.3.2-hfd05255_3.conda',
-            'win-64/openh264-2.6.0-h1eab103_2.conda',
-            'win-64/openssl-3.6.5-hf411b9b_0.conda',
-            'win-64/pango-1.56.3-h0c53d3b_1.conda',
-            'win-64/pcre2-10.44-h99c9b8b_2.conda',
-            'win-64/pixman-0.46.4-h5112557_3.conda',
-            'win-64/qt6-main-6.7.3-hfb098fa_1.conda',
-            'win-64/qt6-multimedia-6.7.3-h825d49a_0.conda',
-            'win-64/sdl2-2.32.56-h5112557_1.conda',
-            'win-64/sdl3-3.4.22-he7359fe_0.conda',
-            'win-64/svt-av1-3.0.2-he0c23c2_0.conda',
-            'win-64/ucrt-10.0.26100.0-h57928b3_0.conda',
-            'win-64/vc-14.5-h17caf24_45.conda',
-            'win-64/vc14_runtime-14.52.37029-hfcedb63_45.conda',
-            'win-64/vcomp14-14.52.37029-h54d7a3b_45.conda',
-            'win-64/vs2015_runtime-14.52.37029-h17caf24_45.conda',
-            'win-64/x264-1!164.3095-pl5321h71a6e3e_3.conda',
-            'win-64/x265-3.5-h3ee6617_4.conda',
-            'win-64/zlib-1.3.2-hfd05255_3.conda',
-            'win-64/zstd-1.5.7-h534d264_7.conda'
-          )
-          New-Item -ItemType Directory -Force C:\pkgs | Out-Null
-          foreach ($p in $pkgs) {
-            $fn = Split-Path $p -Leaf
-            if (Test-Path "C:\pkgs\$fn") { continue }
-            $out = & curl.exe -fsSL --retry 3 --retry-delay 5 -o "C:\pkgs\$fn" "https://conda.anaconda.org/conda-forge/$p" 2>&1
-            if ($LASTEXITCODE -ne 0) { throw "download failed for $p (curl $LASTEXITCODE): $($out -join ' | ')" }
-          }
-          "downloaded all $($pkgs.Count) files $(Get-Date -Format s)" | Add-Content install-trace.log
-          New-Item -ItemType Directory -Force C:\Qt | Out-Null
-          # .conda files are ZIP containers holding pkg-X.tar.zst (zstd tar with
-          # the actual install tree); legacy .tar.bz2 files are flat. Two-stage:
-          $stage = 'C:\pkgs-stage'
-          foreach ($p in $pkgs) {
-            $fn = Split-Path $p -Leaf
-            if ($fn.EndsWith('.conda')) {
-              Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
-              New-Item -ItemType Directory -Force $stage | Out-Null
-              $out = & tar.exe -xf "C:\pkgs\$fn" -C $stage 2>&1
-              if ($LASTEXITCODE -ne 0) { throw "extract container failed for $p (tar $LASTEXITCODE): $($out -join ' | ')" }
-              $payload = Get-ChildItem "$stage\pkg-*.tar.zst" | Select-Object -First 1 -ExpandProperty FullName
-              if (-not $payload) { throw "no pkg payload found in $p" }
-              $out = & tar.exe -xf $payload -C C:\Qt 2>&1
-              if ($LASTEXITCODE -ne 0) { throw "extract payload failed for $p (tar $LASTEXITCODE): $($out -join ' | ')" }
-            } else {
-              $out = & tar.exe -xf "C:\pkgs\$fn" -C C:\Qt 2>&1
-              if ($LASTEXITCODE -ne 0) { throw "extract failed for $p (tar $LASTEXITCODE): $($out -join ' | ')" }
-            }
-          }
-          Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
-          "extracted all $($pkgs.Count) packages $(Get-Date -Format s)" | Add-Content install-trace.log
-          # If the expected path is missing, record what IS where so the diag
-          # pinpoints any C:\Qt vs cwd confusion.
-          if (-not (Test-Path 'C:\Qt\Library\bin\windeployqt6.exe')) {
-            $root = Get-ChildItem C:\Qt -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name
-            "DIAG C:\Qt root: [$($root -join ', ')]" | Add-Content install-trace.log
-            "DIAG Library exists: $(Test-Path 'C:\Qt\Library') ; bin exists: $(Test-Path 'C:\Qt\Library\bin')" | Add-Content install-trace.log
-            $cwd = (Get-Location).Path
-            $names = Get-ChildItem $cwd -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name -First 20
-            "DIAG cwd: $cwd entries: [$($names -join ', ')]" | Add-Content install-trace.log
-            $found = ((Get-ChildItem $cwd -Recurse -Depth 3 -Filter 'windeployqt6.exe' -ErrorAction SilentlyContinue) + (Get-ChildItem C:\ -Recurse -Depth 1 -Filter 'windeployqt6.exe' -ErrorAction SilentlyContinue)) | Select-Object -First 3 -ExpandProperty FullName
-            "DIAG windeployqt6 located: [$($found -join ', ')]" | Add-Content install-trace.log
-          }
-          Remove-Item -Recurse -Force C:\pkgs
-          # The app's CMake looks for windeployqt; conda ships windeployqt6.
-          Copy-Item 'C:\Qt\Library\bin\windeployqt6.exe' 'C:\Qt\Library\bin\windeployqt.exe' -Force
-          if (-not (Test-Path 'C:\Qt\Library\bin\windeployqt.exe')) { throw 'windeployqt missing after extract' }
-          "install done $(Get-Date -Format s)" | Add-Content install-trace.log
-          } catch {
-            "$_ `n$($_.ScriptStackTrace)" | Add-Content install-trace.log -ErrorAction SilentlyContinue
-            throw
-          }
-
-      - name: Store cached Qt
-        if: steps.qt-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: C:\Qt
-          key: qt6-conda-win64
-
-      # Qt's bin must be on PATH before ANY configure: the app's CMakeLists
-      # locates windeployqt at configure time, and silently skips DLL
-      # deployment if it can't find it (see .vscode/tasks.json).
-      # ErrorActionPreference does NOT catch native exit codes in PowerShell —
-      # every cmake call must be checked explicitly or a failed build passes.
+      # Mirrors .vscode/tasks.json: configure + build the decoder libs, then the
+      # app. Qt's CMake integration wires windeployqt as a POST_BUILD step at
+      # configure time, so the DLLs land next to the exes in build/bin (that
+      # lookup needs windeployqt on PATH - hence the mingw64 bin prepend). The
+      # compiler is pinned explicitly: the image's LLVM would otherwise win.
+      # Note: PowerShell does not fail on native exit codes - every cmake call
+      # is checked explicitly.
       - name: Build (decoder libs, then both executables)
-        timeout-minutes: 90
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $env:Path = "$env:QT_PREFIX\Library\bin;$env:Path"
-          # Tee keeps the console output AND saves it for failure reporting (job
-          # logs are only readable with credentials).
-          # conda Qt is MSVC-ABI, so the build must use cl. The runner has no
-          # compiler on PATH by default (and MinGW/LLVM would hijack), so load
-          # the MSVC dev env ourselves: VsDevCmd.bat (found via vswhere) + set.
-          $vsRoot = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          if (-not $vsRoot) { throw 'no Visual Studio found via vswhere' }
-          $devcmd = Join-Path $vsRoot 'Common7\Tools\VsDevCmd.bat'
-          $lines = @('@echo off', "call `"$devcmd`" -arch=amd64 -host_arch=amd64", 'set', 'exit /b 0')
-          Set-Content -Path C:\vcsetup.bat -Value $lines
-          $envDump = & cmd.exe /c C:\vcsetup.bat
-          foreach ($line in $envDump) {
-            if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { Set-Item -Path "env:$($matches[1])" -Value $matches[2] }
-          }
-          $env:Path = "$env:QT_PREFIX\Library\bin;$env:Path"
-          if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) { throw 'cl not on PATH after VsDevCmd env import' }
-          cmake -G Ninja -S libs -B libs/build -DCMAKE_BUILD_TYPE=Release *>&1 | Tee-Object -FilePath libs-configure.log
-          if ($LASTEXITCODE -ne 0) { throw "libs configure failed with $LASTEXITCODE" }
-          cmake --build libs/build *>&1 | Tee-Object -FilePath libs-build.log
-          if ($LASTEXITCODE -ne 0) { throw "libs build failed with $LASTEXITCODE" }
-          cmake -G Ninja -S . -B build -DCMAKE_PREFIX_PATH=$env:QT_PREFIX -DCMAKE_BUILD_TYPE=Release *>&1 | Tee-Object -FilePath app-configure.log
-          if ($LASTEXITCODE -ne 0) { throw "app configure failed with $LASTEXITCODE" }
-          cmake --build build *>&1 | Tee-Object -FilePath app-build.log
-          if ($LASTEXITCODE -ne 0) { throw "app build failed with $LASTEXITCODE" }
+          $env:Path = "C:\msys64\mingw64\bin;$env:Path"
+          cmake -G Ninja -S libs -B libs/build -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release 2>&1 | Tee-Object libs-configure.log
+          if ($LASTEXITCODE -ne 0) { throw "libs configure failed ($LASTEXITCODE)" }
+          cmake --build libs/build 2>&1 | Tee-Object libs-build.log
+          if ($LASTEXITCODE -ne 0) { throw "libs build failed ($LASTEXITCODE)" }
+          cmake -G Ninja -S . -B build -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_PREFIX_PATH=C:/msys64/mingw64 -DCMAKE_BUILD_TYPE=Release 2>&1 | Tee-Object app-configure.log
+          if ($LASTEXITCODE -ne 0) { throw "app configure failed ($LASTEXITCODE)" }
+          cmake --build build 2>&1 | Tee-Object app-build.log
+          if ($LASTEXITCODE -ne 0) { throw "app build failed ($LASTEXITCODE)" }
 
       - name: Upload build output (exes + deployed Qt DLLs)
         uses: actions/upload-artifact@v4
@@ -245,20 +70,16 @@ jobs:
           name: vibetool-windows-x64
           path: build/bin
 
-      # Job logs are not readable anonymously, so on failure the step logs get
-      # committed to ci/failure-log (no workflow trigger there - the push scope
-      # excludes it) and are readable in the web UI without credentials.
+      # On failure, commit the build logs to ci/failure-log so they stay readable
+      # without job-log credentials.
       - name: Publish failure diagnostics to ci/failure-log
         if: failure() && github.ref == 'refs/heads/ci/windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $diag = @("run=${{ github.run_id }} at $(Get-Date -Format s)")
-          foreach ($l in @('install-trace.log', 'libs-configure.log', 'libs-build.log', 'app-configure.log', 'app-build.log')) {
-            if (Test-Path $l) {
-              $diag += "`n=== $l (tail 120) ==="
-              $diag += Get-Content $l -Tail 120
-            }
+          foreach ($l in @('libs-configure.log', 'libs-build.log', 'app-configure.log', 'app-build.log')) {
+            if (Test-Path $l) { $diag += "`n=== $l (tail 120) ==="; $diag += Get-Content $l -Tail 120 }
           }
           Set-Content failure-diag.txt ($diag -join "`n")
           git config user.name "RicimonAI"
@@ -280,22 +101,15 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $repo = $env:GITHUB_REPOSITORY
-          # Note: -Headers takes the whole hashtable; splatting it as @headers
-          # binds the keys as parameter names and fails (no -Accept parameter).
-          # GITHUB_TOKEN is the normal source; this runner image delivered it
-          # empty, so fall back to the PR_CREATOR_TOKEN repo secret when set.
-          # With neither, skip instead of failing: there is nothing to retry.
+          # -Headers takes the whole hashtable; splatting @headers binds the keys
+          # as parameter names (there is no -Accept parameter). If neither token
+          # source is set, there is nothing to retry, so skip.
           $token = $env:GITHUB_TOKEN
           if (-not $token) { $token = (Get-Item env:PR_CREATOR_TOKEN -ErrorAction SilentlyContinue).Value }
-          if (-not $token) { Write-Host "No token available (empty GITHUB_TOKEN, no PR_CREATOR_TOKEN secret) - skipping PR creation."; exit 0 }
+          if (-not $token) { Write-Host "No token available - skipping PR creation."; exit 0 }
           $headers = @{ Authorization = "Bearer $token"; Accept = "application/vnd.github+json" }
           $existing = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repo/pulls?head=${env:GITHUB_REPOSITORY_OWNER}:ci/windows&state=open"
-          if (@($existing).Count -gt 0) { Write-Host "PR # $($existing[0].number) already open — nothing to do."; exit 0 }
-          $body = @{
-            title = "Add Windows CI (conda-forge Qt 6.7.x/MSVC/Ninja, decoder libs then app)"
-            head  = "ci/windows"
-            base  = "main"
-            body  = "Built and verified by this workflow's green run on ci/windows. Qt comes from conda-forge (win-64, MSVC ABI) as qt6-main+qt6-multimedia 6.7.x - the oldest Qt6 with Multimedia there, closest to the local 6.4.2. Artifact: both exes plus their deployed Qt DLLs."
-          } | ConvertTo-Json
+          if (@($existing).Count -gt 0) { Write-Host "PR # $($existing[0].number) already open - nothing to do."; exit 0 }
+          $body = @{ title = "Add Windows CI (MSYS2 MinGW Qt6/Ninja, decoder libs then app)"; head = "ci/windows"; base = "main"; body = "Built and verified by this workflow's green run on ci/windows. Qt and the compiler come from the runner's MSYS2 (MinGW), matching local development. Artifact: both exes plus their deployed Qt DLLs." } | ConvertTo-Json
           $pr = Invoke-RestMethod -Headers $headers -Method Post -Uri "https://api.github.com/repos/$repo/pulls" -Body $body -ContentType 'application/json'
           Write-Host "Opened PR # $($pr.number): $($pr.html_url)"
