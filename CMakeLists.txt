@@ -57,29 +57,32 @@ target_link_libraries(vibetool-debug PRIVATE Qt6::Widgets Qt6::Multimedia Qt6::M
 # each machine must use its own directory, because the archives in there are
 # built by exactly one toolchain at a time.
 set(DEPS_BUILD "${CMAKE_CURRENT_SOURCE_DIR}/libs/build" CACHE PATH "decoder libs build directory")
-# Static archives are libX.a on Linux/MinGW and libX.lib under MSVC.
+# Static archive names: libX.a on Linux/MinGW, X.lib under MSVC (no prefix).
 if(MSVC)
+  set(_deps_lib_prefix "")
   set(_deps_lib_ext ".lib")
 else()
+  set(_deps_lib_prefix "lib")
   set(_deps_lib_ext ".a")
 endif()
-if(NOT EXISTS ${DEPS_BUILD}/libs/aom/libaom${_deps_lib_ext}
-   OR NOT EXISTS ${DEPS_BUILD}/libs/libavif/libavif${_deps_lib_ext}
-   OR NOT EXISTS ${DEPS_BUILD}/libs/libwebp/libwebp${_deps_lib_ext})
-    message(FATAL_ERROR "Decoder libs not built yet: run the 'build decoder libs' task (libs/ -> libs/build/) first.")
+if(NOT EXISTS ${DEPS_BUILD}/libs/aom/${_deps_lib_prefix}aom${_deps_lib_ext}
+   OR NOT EXISTS ${DEPS_BUILD}/libs/libavif/${_deps_lib_prefix}avif${_deps_lib_ext}
+   OR NOT EXISTS ${DEPS_BUILD}/libs/libwebp/${_deps_lib_prefix}webp${_deps_lib_ext})
+    file(GLOB _deps_found "${DEPS_BUILD}/libs/*/*.lib" "${DEPS_BUILD}/libs/*/*.a")
+    message(FATAL_ERROR "Decoder libs not built yet (found: ${_deps_found}). Run the 'build decoder libs' task (libs/ -> libs/build/) first.")
 endif()
 
 add_library(aom STATIC IMPORTED)
-set_target_properties(aom PROPERTIES IMPORTED_LOCATION ${DEPS_BUILD}/libs/aom/libaom${_deps_lib_ext})
+set_target_properties(aom PROPERTIES IMPORTED_LOCATION ${DEPS_BUILD}/libs/aom/${_deps_lib_prefix}aom${_deps_lib_ext})
 
 add_library(avif STATIC IMPORTED)
 set_target_properties(avif PROPERTIES
-    IMPORTED_LOCATION ${DEPS_BUILD}/libs/libavif/libavif${_deps_lib_ext}
+    IMPORTED_LOCATION ${DEPS_BUILD}/libs/libavif/${_deps_lib_prefix}avif${_deps_lib_ext}
     INTERFACE_INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/libs/libavif/include)
 
 add_library(webp STATIC IMPORTED)
 set_target_properties(webp PROPERTIES
-    IMPORTED_LOCATION ${DEPS_BUILD}/libs/libwebp/libwebp${_deps_lib_ext}
+    IMPORTED_LOCATION ${DEPS_BUILD}/libs/libwebp/${_deps_lib_prefix}webp${_deps_lib_ext}
     INTERFACE_INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/libs/libwebp/src)
 
 foreach(target vibetool vibetool-debug)
