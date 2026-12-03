@@ -348,6 +348,7 @@ jobs:
           # via the env-token URL, then via checkout's credentialed origin, and
           # always finish with the final info committed through checkout origin.
           git init C:\rep 2>&1 | Out-Null
+          & git -C C:\rep remote add origin $remote 2>&1 | Out-Null
           Set-Content C:\rep\r.txt ($info -join "`n")
           git -C C:\rep config user.name "RicimonAI"
           git -C C:\rep config user.email "ricimon.ai@local"
