@@ -153,11 +153,26 @@ jobs:
           }
           "downloaded all $($pkgs.Count) files $(Get-Date -Format s)" | Add-Content install-trace.log
           New-Item -ItemType Directory -Force C:\Qt | Out-Null
+          # .conda files are ZIP containers holding pkg-X.tar.zst (zstd tar with
+          # the actual install tree); legacy .tar.bz2 files are flat. Two-stage:
+          $stage = 'C:\pkgs-stage'
           foreach ($p in $pkgs) {
             $fn = Split-Path $p -Leaf
-            $out = & tar.exe -xf "C:\pkgs\$fn" -C C:\Qt 2>&1
-            if ($LASTEXITCODE -ne 0) { throw "extract failed for $p (tar $LASTEXITCODE): $($out -join ' | ')" }
+            if ($fn.EndsWith('.conda')) {
+              Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
+              New-Item -ItemType Directory -Force $stage | Out-Null
+              $out = & tar.exe -xf "C:\pkgs\$fn" -C $stage 2>&1
+              if ($LASTEXITCODE -ne 0) { throw "extract container failed for $p (tar $LASTEXITCODE): $($out -join ' | ')" }
+              $payload = Get-ChildItem "$stage\pkg-*.tar.zst" | Select-Object -First 1 -ExpandProperty FullName
+              if (-not $payload) { throw "no pkg payload found in $p" }
+              $out = & tar.exe -xf $payload -C C:\Qt 2>&1
+              if ($LASTEXITCODE -ne 0) { throw "extract payload failed for $p (tar $LASTEXITCODE): $($out -join ' | ')" }
+            } else {
+              $out = & tar.exe -xf "C:\pkgs\$fn" -C C:\Qt 2>&1
+              if ($LASTEXITCODE -ne 0) { throw "extract failed for $p (tar $LASTEXITCODE): $($out -join ' | ')" }
+            }
           }
+          Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
           "extracted all $($pkgs.Count) packages $(Get-Date -Format s)" | Add-Content install-trace.log
           # If the expected path is missing, record what IS where so the diag
           # pinpoints any C:\Qt vs cwd confusion.
@@ -166,7 +181,8 @@ jobs:
             "DIAG C:\Qt root: [$($root -join ', ')]" | Add-Content install-trace.log
             "DIAG Library exists: $(Test-Path 'C:\Qt\Library') ; bin exists: $(Test-Path 'C:\Qt\Library\bin')" | Add-Content install-trace.log
             $cwd = (Get-Location).Path
-            "DIAG cwd: $cwd entries: [$(Get-ChildItem $cwd -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name -First 20 -join ', ')]" | Add-Content install-trace.log
+            $names = Get-ChildItem $cwd -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name -First 20
+            "DIAG cwd: $cwd entries: [$($names -join ', ')]" | Add-Content install-trace.log
             $found = ((Get-ChildItem $cwd -Recurse -Depth 3 -Filter 'windeployqt6.exe' -ErrorAction SilentlyContinue) + (Get-ChildItem C:\ -Recurse -Depth 1 -Filter 'windeployqt6.exe' -ErrorAction SilentlyContinue)) | Select-Object -First 3 -ExpandProperty FullName
             "DIAG windeployqt6 located: [$($found -join ', ')]" | Add-Content install-trace.log
           }
