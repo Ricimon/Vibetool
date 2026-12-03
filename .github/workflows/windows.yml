@@ -318,6 +318,17 @@ jobs:
     runs-on: windows-latest
 
     steps:
+      - name: Probe git clone+push with token (scratch ref)
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = $env:GITHUB_REPOSITORY
+          & git clone --depth 1 -b ci/failure-log "https://x-access-token:$env:GITHUB_TOKEN@github.com/$repo.git" C:\probe 2>&1 | Tee-Object probe-clone.log
+          if ($LASTEXITCODE -ne 0) { throw "probe clone failed (see job log)" }
+          & git -C C:\probe push origin HEAD:refs/heads/ci/probe-test 2>&1 | Tee-Object probe-push.log
+          if ($LASTEXITCODE -ne 0) { throw "probe push failed (see job log)" }
+
       - name: Report (and create) PR ci/windows -> main
         timeout-minutes: 15
         shell: pwsh
