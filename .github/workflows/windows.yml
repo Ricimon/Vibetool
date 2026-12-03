@@ -216,11 +216,10 @@ jobs:
           $env:Path = "$env:QT_PREFIX\Library\bin;$env:Path"
           # Tee keeps the console output AND saves it for failure reporting (job
           # logs are only readable with credentials).
-          # MinGW (C:\mingw64, Strawberry) is on PATH and hijacks Ninja configures;
-          # strip it so CMake's own vswhere-based MSVC detection wins (version-
-          # agnostic — the image's VS version is not pinned here). conda Qt is
-          # MSVC-ABI, so MSVC is required.
-          $env:Path = ($env:Path -split ';' | Where-Object { $_ -notmatch 'mingw|strawberry' }) -join ';'
+          # MinGW (C:\mingw64, Strawberry) and LLVM Clang are on PATH and hijack
+          # Ninja configures; strip both so CMake's own vswhere-based MSVC
+          # detection wins (version-agnostic). conda Qt is MSVC-ABI.
+          $env:Path = ($env:Path -split ';' | Where-Object { $_ -notmatch 'mingw|strawberry|llvm' }) -join ';'
           cmake -G Ninja -S libs -B libs/build -DCMAKE_BUILD_TYPE=Release *>&1 | Tee-Object -FilePath libs-configure.log
           if ($LASTEXITCODE -ne 0) { throw "libs configure failed with $LASTEXITCODE" }
           cmake --build libs/build *>&1 | Tee-Object -FilePath libs-build.log
