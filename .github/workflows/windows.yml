@@ -22,12 +22,20 @@ permissions:
   pull-requests: write
   actions: write
 
+# conda-forge (win-64, MSVC ABI) is the Qt source in CI: its Multimedia floor is
+# 6.7.1, so 6.7.x is the closest full set to the local 6.4.2 and installs from a
+# fast CDN in minutes — qt.io's online installer does not complete here at all.
 env:
-  QT_PREFIX: C:\Qt\6.4.2\msvc2019_64
+  QT_PREFIX: C:\Qt
 
 jobs:
   build-windows:
     runs-on: windows-latest
+    # Job-level permissions replace the workflow's for this job, so list everything
+    # this job needs explicitly.
+    permissions:
+      contents: write
+      actions: write
 
     steps:
       - name: Check out (with pinned decoder submodules)
@@ -35,14 +43,14 @@ jobs:
         with:
           submodules: recursive
 
-      # Qt comes from the official installer; once installed, the whole tree
-      # is cached so reruns don't pay for it again.
+      # Qt comes from conda-forge (MSVC ABI, win-64); once installed at C:\Qt
+      # the whole tree is cached so reruns don't pay for it again.
       - name: Restore cached Qt
         id: qt-cache
         uses: actions/cache/restore@v4
         with:
           path: C:\Qt
-          key: qt-6.4.2-msvc-x64
+          key: qt6-conda-win64
 
       # A cached C:\Qt may be incomplete (a previous run died mid-install), so
       # verify before trusting it; the install step runs whenever it is missing.
@@ -50,33 +58,29 @@ jobs:
         id: qt-verify
         shell: pwsh
         run: |
-          $ok = Test-Path 'C:\Qt\6.4.2\msvc2019_64\bin\windeployqt.exe'
+          $ok = Test-Path 'C:\Qt\Library\bin\windeployqt.exe'
           if (-not $ok) { Write-Host 'Qt incomplete or absent - installing'; Remove-Item -Recurse -Force C:\Qt -ErrorAction SilentlyContinue }
           "qt-ok=$ok" | Add-Content -Path $env:GITHUB_OUTPUT
 
-      - name: Install Qt 6.4.2 (MSVC x64 kit)
+      - name: Install Qt (conda-forge qt6 6.7.x, MSVC)
         if: steps.qt-verify.outputs.qt-ok != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Invoke-WebRequest -Uri 'https://download.qt.io/official_releases/online_installers/qt-online-installer-windows-x64-online.exe' -OutFile qt-installer.exe
-          # License flags are mandatory in silent mode. The 15-minute cap turns any
-          # hang into a readable failure; install.log goes to report-failure.
-          $instArgs = @('-silent', '-norestart', '-log', 'install.log', '-workdir', 'C:\Qt', '-defaultqtdir',
-                        '-accept-license', 'agreement', '-accept-licenses', '*',
-                        '-components', 'qt.qt6.642.win64_msvc2019_64')
-          $p = Start-Process -FilePath .\qt-installer.exe -ArgumentList $instArgs -PassThru
-          if (-not $p.WaitForExit(2700000)) { $p.Kill(); throw 'Qt installer timed out after 45 min (see install.log)' }
-          if ($p.ExitCode -ne 0) { throw "Qt installer exited with code $($p.ExitCode) (see install.log)" }
-          # Belt and braces: a GUI app can report exit 0 early; the file is truth.
-          if (-not (Test-Path 'C:\Qt\6.4.2\msvc2019_64\bin\windeployqt.exe')) { throw 'installer exited but windeployqt missing - install incomplete' }
+          Invoke-WebRequest -Uri 'https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Windows-x86_64.exe' -OutFile miniforge.exe
+          & .\miniforge.exe -b -p C:\mf | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "miniforge setup failed with $LASTEXITCODE" }
+          # qt6-main=6.7.* is the oldest Qt6 on win-64 that includes Multimedia.
+          & C:\mf\Scripts\conda.exe create -p C:\Qt --no-default-packages -y 'qt6-main=6.7.*' 'qt6-multimedia=6.7.*' *>&1 | Tee-Object -FilePath qt-install.log
+          if ($LASTEXITCODE -ne 0) { throw "conda create failed with $LASTEXITCODE (see qt-install.log)" }
+          if (-not (Test-Path 'C:\Qt\Library\bin\windeployqt.exe')) { throw 'conda finished but windeployqt missing - install incomplete' }
 
       - name: Store cached Qt
         if: steps.qt-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: C:\Qt
-          key: qt-6.4.2-msvc-x64
+          key: qt6-conda-win64
 
       # Qt's bin must be on PATH before ANY configure: the app's CMakeLists
       # locates windeployqt at configure time, and silently skips DLL
@@ -87,9 +91,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $env:Path = "$env:QT_PREFIX\bin;$env:Path"
-          # Tee keeps the console output AND saves it for report-failure (job logs
-          # are only readable with credentials).
+          $env:Path = "$env:QT_PREFIX\Library\bin;$env:Path"
+          # Tee keeps the console output AND saves it for failure reporting (job
+          # logs are only readable with credentials).
           cmake -G Ninja -S libs -B libs/build *>&1 | Tee-Object -FilePath libs-configure.log
           if ($LASTEXITCODE -ne 0) { throw "libs configure failed with $LASTEXITCODE" }
           cmake --build libs/build *>&1 | Tee-Object -FilePath libs-build.log
@@ -105,20 +109,27 @@ jobs:
           name: vibetool-windows-x64
           path: build/bin
 
-      # Uploaded even on failure so report-failure can read them: job logs are
-      # not anonymously downloadable, but this branch's file is.
-      - name: Upload logs for reporting
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ci-logs
-          path: |
-            install.log
-            libs-configure.log
-            libs-build.log
-            app-configure.log
-            app-build.log
-          if-no-files-found: ignore
+      # Job logs are not readable anonymously, so on failure the step logs get
+      # committed to ci/failure-log (no workflow trigger there - the push scope
+      # excludes it) and are readable in the web UI without credentials.
+      - name: Publish failure diagnostics to ci/failure-log
+        if: failure() && github.ref == 'refs/heads/ci/windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $diag = @("run=${{ github.run_id }} at $(Get-Date -Format s)")
+          foreach ($l in @('qt-install.log', 'libs-configure.log', 'libs-build.log', 'app-configure.log')) {
+            if (Test-Path $l) {
+              $diag += "`n=== $l (tail 120) ==="
+              $diag += Get-Content $l -Tail 120
+            }
+          }
+          Set-Content failure-diag.txt ($diag -join "`n")
+          git config user.name "RicimonAI"
+          git config user.email "ricimon.ai@local"
+          git add failure-diag.txt
+          git commit -m "CI failure log for run ${{ github.run_id }}"
+          git push -f origin HEAD:refs/heads/ci/failure-log
 
   # Opens the PR for this branch, once, when its build is green. Guarded so a
   # later push to the same branch never creates a second pull request.
@@ -138,50 +149,12 @@ jobs:
           $existing = Invoke-RestMethod @headers -Uri "$api/pulls?head=${env:GITHUB_REPOSITORY_OWNER}:ci/windows&state=open"
           if (@($existing).Count -gt 0) { Write-Host "PR # $($existing[0].number) already open — nothing to do."; exit 0 }
           $body = @{
-            title = "Add Windows CI workflow (Qt 6.4.2/MSVC/Ninja, decoder libs then app)"
+            title = "Add Windows CI (conda-forge Qt 6.7.x/MSVC/Ninja, decoder libs then app)"
             head  = "ci/windows"
             base  = "main"
-            body  = "Built and verified by this workflow's green run on ci/windows. Artifact: both exes plus their deployed Qt DLLs."
+            body  = "Built and verified by this workflow's green run on ci/windows. Qt comes from conda-forge (win-64, MSVC ABI) as qt6-main+qt6-multimedia 6.7.x - the oldest Qt6 with Multimedia there, closest to the local 6.4.2. Artifact: both exes plus their deployed Qt DLLs."
           } | ConvertTo-Json
           $pr = Invoke-RestMethod @headers -Method Post -Uri "$api/pulls" -Body $body -ContentType 'application/json'
           Write-Host "Opened PR # $($pr.number): $($pr.html_url)"
 
-  # Job logs are not readable anonymously, so on a build failure the installer's
-  # own log gets committed to ci/failure-log (no workflow trigger there — the
-  # push scope above excludes it) and is readable in the web UI without auth.
-  report-failure:
-    needs: build-windows
-    if: always() && github.ref == 'refs/heads/ci/windows' && needs.build-windows.result == 'failure'
-    runs-on: windows-latest
-    permissions:
-      contents: write
-      actions: read
 
-    steps:
-      - name: Download logs uploaded by the failed build
-        uses: actions/download-artifact@v4
-        with:
-          name: ci-logs
-          path: failure-logs
-        continue-on-error: true
-
-      - name: Commit failure diagnostics to ci/failure-log
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $diag = "run=${{ github.run_id }} at $(Get-Date -Format s)`n"
-          $dir = 'failure-logs'
-          if (Test-Path $dir) {
-            foreach ($f in Get-ChildItem $dir -File | Sort-Object Name) {
-              $diag += "`n--- $($f.Name) (tail 80) ---`n"
-              $diag += (Get-Content $f.FullName -Tail 80) -join "`n"
-            }
-          } else {
-            $diag += "(no ci-logs artifact was available)`n"
-          }
-          Set-Content failure-diag.txt $diag
-          git config user.name "RicimonAI"
-          git config user.email "ricimon.ai@local"
-          git add failure-diag.txt
-          git commit -m "CI failure log for run ${{ github.run_id }}"
-          git push -f origin HEAD:refs/heads/ci/failure-log
