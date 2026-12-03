@@ -70,15 +70,93 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Invoke-WebRequest -Uri 'https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Windows-x86_64.exe' -OutFile miniforge.exe
-          & .\miniforge.exe -b -p C:\mf | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "miniforge setup failed with $LASTEXITCODE" }
-          # qt6-main=6.7.* is the oldest Qt6 on win-64 that includes Multimedia.
-          & C:\mf\Scripts\mamba.exe create -p C:\Qt --no-default-packages -c conda-forge -y 'qt6-main=6.7.*' 'qt6-multimedia=6.7.*' *>&1 | Tee-Object -FilePath qt-install.log
-          if ($LASTEXITCODE -ne 0) { throw "mamba create failed with $LASTEXITCODE (see qt-install.log)" }
+          # No conda/mamba: the exact Qt6 6.7.3 set (from a local win-64 solve) is
+          # pinned and fetched as plain files, then extracted into C:\Qt by the
+          # runner's libarchive tar (handles .conda zstd and legacy .tar.bz2).
+          $pkgs = @(
+            'noarch/ca-certificates-2026.11.20-h4c7d964_0.conda',
+            'noarch/font-ttf-dejavu-sans-mono-2.37-hab24e00_0.tar.bz2',
+            'noarch/font-ttf-inconsolata-3.000-h77eed37_0.tar.bz2',
+            'noarch/font-ttf-source-code-pro-2.038-h77eed37_0.tar.bz2',
+            'noarch/font-ttf-ubuntu-0.83-h77eed37_4.conda',
+            'noarch/fonts-conda-ecosystem-1-0.tar.bz2',
+            'noarch/fonts-conda-forge-1-hc364b38_1.conda',
+            'win-64/aom-3.9.1-he0c23c2_0.conda',
+            'win-64/bzip2-1.0.8-h0ad9c76_10.conda',
+            'win-64/cairo-1.18.4-h5782bbf_0.conda',
+            'win-64/dav1d-1.2.1-hcfcfb64_0.conda',
+            'win-64/double-conversion-3.3.1-he0c23c2_0.conda',
+            'win-64/ffmpeg-7.1.1-gpl_haf9914b_907.conda',
+            'win-64/fontconfig-2.18.4-hbf4c354_0.conda',
+            'win-64/freetype-2.15.0-h57928b3_0.conda',
+            'win-64/fribidi-1.0.18-hfd05255_0.conda',
+            'win-64/gdk-pixbuf-2.42.12-hed59a49_0.conda',
+            'win-64/graphite2-1.3.15-h5112557_1.conda',
+            'win-64/harfbuzz-11.2.1-h8796e6f_0.conda',
+            'win-64/icu-75.1-he0c23c2_0.conda',
+            'win-64/krb5-1.21.3-hdf4eb48_0.conda',
+            'win-64/lame-3.100-hcfcfb64_1003.tar.bz2',
+            'win-64/lerc-4.3.0-hd936e49_0.conda',
+            'win-64/libclang13-22.1.8-default_ha2db4b5_2.conda',
+            'win-64/libdeflate-1.26-h1a1d4e4_0.conda',
+            'win-64/libexpat-2.11.0-h5461014_0.conda',
+            'win-64/libffi-3.4.6-h537db12_1.conda',
+            'win-64/libfreetype-2.15.0-h57928b3_0.conda',
+            'win-64/libfreetype6-2.15.0-h4182333_0.conda',
+            'win-64/libglib-2.84.1-h7025463_0.conda',
+            'win-64/libiconv-1.18-hc1393d2_3.conda',
+            'win-64/libintl-0.22.5-h5728263_4.conda',
+            'win-64/libjpeg-turbo-3.2.1-hfd05255_0.conda',
+            'win-64/liblzma-5.8.3-hfd05255_1.conda',
+            'win-64/libogg-1.3.5-h2466b09_1.conda',
+            'win-64/libopus-1.6.1-h6a83c73_1.conda',
+            'win-64/libpng-1.6.59-hdc8cecf_0.conda',
+            'win-64/librsvg-2.58.4-h5ce5fed_3.conda',
+            'win-64/libsqlite-3.54.1-hf5d6505_101.conda',
+            'win-64/libtiff-4.7.2-hef6d50c_2.conda',
+            'win-64/libusb-1.0.30-h6a83c73_1.conda',
+            'win-64/libvorbis-1.3.7-h5112557_2.conda',
+            'win-64/libvulkan-loader-1.4.363.0-h477610d_0.conda',
+            'win-64/libwebp-base-1.6.0-h4d5522a_1.conda',
+            'win-64/libxml2-2.13.9-h741aa76_0.conda',
+            'win-64/libzlib-1.3.2-hfd05255_3.conda',
+            'win-64/openh264-2.6.0-h1eab103_2.conda',
+            'win-64/openssl-3.6.5-hf411b9b_0.conda',
+            'win-64/pango-1.56.3-h0c53d3b_1.conda',
+            'win-64/pcre2-10.44-h99c9b8b_2.conda',
+            'win-64/pixman-0.46.4-h5112557_3.conda',
+            'win-64/qt6-main-6.7.3-hfb098fa_1.conda',
+            'win-64/qt6-multimedia-6.7.3-h825d49a_0.conda',
+            'win-64/sdl2-2.32.56-h5112557_1.conda',
+            'win-64/sdl3-3.4.22-he7359fe_0.conda',
+            'win-64/svt-av1-3.0.2-he0c23c2_0.conda',
+            'win-64/ucrt-10.0.26100.0-h57928b3_0.conda',
+            'win-64/vc-14.5-h17caf24_45.conda',
+            'win-64/vc14_runtime-14.52.37029-hfcedb63_45.conda',
+            'win-64/vcomp14-14.52.37029-h54d7a3b_45.conda',
+            'win-64/vs2015_runtime-14.52.37029-h17caf24_45.conda',
+            'win-64/x264-1!164.3095-pl5321h71a6e3e_3.conda',
+            'win-64/x265-3.5-h3ee6617_4.conda',
+            'win-64/zlib-1.3.2-hfd05255_3.conda',
+            'win-64/zstd-1.5.7-h534d264_7.conda'
+          )
+          New-Item -ItemType Directory -Force C:\pkgs | Out-Null
+          foreach ($p in $pkgs) {
+            $fn = Split-Path $p -Leaf
+            if (Test-Path "C:\pkgs\$fn") { continue }
+            & curl.exe -fsSL --retry 3 --retry-delay 5 -o "C:\pkgs\$fn" "https://conda.anaconda.org/conda-forge/$p" *>&1 | Tee-Object -FilePath qt-install.log -Append
+            if ($LASTEXITCODE -ne 0) { throw "download failed for $p (curl $LASTEXITCODE)" }
+          }
+          New-Item -ItemType Directory -Force C:\Qt | Out-Null
+          foreach ($p in $pkgs) {
+            $fn = Split-Path $p -Leaf
+            & tar.exe -xf "C:\pkgs\$fn" -C C:\Qt *>&1 | Tee-Object -FilePath qt-install.log -Append
+            if ($LASTEXITCODE -ne 0) { throw "extract failed for $p (tar $LASTEXITCODE)" }
+          }
+          Remove-Item -Recurse -Force C:\pkgs
           # The app's CMake looks for windeployqt; conda ships windeployqt6.
           Copy-Item 'C:\Qt\Library\bin\windeployqt6.exe' 'C:\Qt\Library\bin\windeployqt.exe' -Force
-          if (-not (Test-Path 'C:\Qt\Library\bin\windeployqt.exe')) { throw 'windeployqt missing after conda - install incomplete' }
+          if (-not (Test-Path 'C:\Qt\Library\bin\windeployqt.exe')) { throw 'windeployqt missing after extract' }
 
       - name: Store cached Qt
         if: steps.qt-cache.outputs.cache-hit != 'true'
