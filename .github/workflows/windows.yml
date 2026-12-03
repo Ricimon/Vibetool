@@ -20,6 +20,7 @@ concurrency:
 permissions:
   contents: read
   pull-requests: write
+  actions: write
 
 env:
   QT_PREFIX: C:\Qt\6.4.2\msvc2019_64
@@ -65,8 +66,10 @@ jobs:
                         '-accept-license', 'agreement', '-accept-licenses', '*',
                         '-components', 'qt.qt6.642.win64_msvc2019_64')
           $p = Start-Process -FilePath .\qt-installer.exe -ArgumentList $instArgs -PassThru
-          if (-not $p.WaitForExit(900000)) { $p.Kill(); throw 'Qt installer timed out after 15 min (see install.log)' }
+          if (-not $p.WaitForExit(2700000)) { $p.Kill(); throw 'Qt installer timed out after 45 min (see install.log)' }
           if ($p.ExitCode -ne 0) { throw "Qt installer exited with code $($p.ExitCode) (see install.log)" }
+          # Belt and braces: a GUI app can report exit 0 early; the file is truth.
+          if (-not (Test-Path 'C:\Qt\6.4.2\msvc2019_64\bin\windeployqt.exe')) { throw 'installer exited but windeployqt missing - install incomplete' }
 
       - name: Store cached Qt
         if: steps.qt-cache.outputs.cache-hit != 'true'
@@ -101,6 +104,21 @@ jobs:
         with:
           name: vibetool-windows-x64
           path: build/bin
+
+      # Uploaded even on failure so report-failure can read them: job logs are
+      # not anonymously downloadable, but this branch's file is.
+      - name: Upload logs for reporting
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-logs
+          path: |
+            install.log
+            libs-configure.log
+            libs-build.log
+            app-configure.log
+            app-build.log
+          if-no-files-found: ignore
 
   # Opens the PR for this branch, once, when its build is green. Guarded so a
   # later push to the same branch never creates a second pull request.
@@ -137,27 +155,29 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+      actions: read
 
     steps:
-      - name: Check out ci/windows
-        uses: actions/checkout@v4
+      - name: Download logs uploaded by the failed build
+        uses: actions/download-artifact@v4
         with:
-          ref: ci/windows
-          submodules: false
+          name: ci-logs
+          path: failure-logs
+        continue-on-error: true
 
       - name: Commit failure diagnostics to ci/failure-log
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $diag = "run=${{ github.run_id }} at $(Get-Date -Format s)`n"
-          $diag += "windeployqt present: $(Test-Path 'C:\Qt\6.4.2\msvc2019_64\bin\windeployqt.exe')`n"
-          $diag += "Qt dir size (GB): $([math]::Round(((Get-ChildItem C:\Qt -Recurse -ErrorAction SilentlyContinue | Measure-Object Length).Sum / 1GB), 2))`n"
-          $diag += (cmake --version *>&1) + "`n"
-          foreach ($log in @('install.log', 'libs-configure.log', 'libs-build.log', 'app-configure.log')) {
-            if (Test-Path $log) {
-              $diag += "`n--- $log (tail 80) ---`n"
-              $diag += (Get-Content $log -Tail 80) -join "`n"
+          $dir = 'failure-logs'
+          if (Test-Path $dir) {
+            foreach ($f in Get-ChildItem $dir -File | Sort-Object Name) {
+              $diag += "`n--- $($f.Name) (tail 80) ---`n"
+              $diag += (Get-Content $f.FullName -Tail 80) -join "`n"
             }
+          } else {
+            $diag += "(no ci-logs artifact was available)`n"
           }
           Set-Content failure-diag.txt $diag
           git config user.name "RicimonAI"
