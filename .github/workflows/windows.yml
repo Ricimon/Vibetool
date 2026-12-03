@@ -62,8 +62,11 @@ jobs:
           if (-not $ok) { Write-Host 'Qt incomplete or absent - installing'; Remove-Item -Recurse -Force C:\Qt -ErrorAction SilentlyContinue }
           "qt-ok=$ok" | Add-Content -Path $env:GITHUB_OUTPUT
 
+      # timeout-minutes is the hard stop: it kills the whole step process tree,
+      # whatever (miniforge installer OR mamba) is hanging inside.
       - name: Install Qt (conda-forge qt6 6.7.x, MSVC)
         if: steps.qt-verify.outputs.qt-ok != 'true'
+        timeout-minutes: 45
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -71,11 +74,8 @@ jobs:
           & .\miniforge.exe -b -p C:\mf | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "miniforge setup failed with $LASTEXITCODE" }
           # qt6-main=6.7.* is the oldest Qt6 on win-64 that includes Multimedia.
-          # mamba (libmamba, parallel fetch) with a hard cap: plain conda did not
-          # finish here in 2h; logs go to failure reporting if it fails.
-          $p = Start-Process -FilePath 'C:\mf\Scripts\mamba.exe' -ArgumentList @('create', '-p', 'C:\Qt', '--no-default-packages', '-c', 'conda-forge', '-y', 'qt6-main=6.7.*', 'qt6-multimedia=6.7.*') -PassThru -RedirectStandardOutput qt-install.log -RedirectStandardError qt-install-err.log
-          if (-not $p.WaitForExit(2400000)) { $p.Kill(); throw 'mamba create timed out after 40 min (see qt-install.log)' }
-          if ($p.ExitCode -ne 0) { throw "mamba create failed with $($p.ExitCode) (see qt-install.log)" }
+          & C:\mf\Scripts\mamba.exe create -p C:\Qt --no-default-packages -c conda-forge -y 'qt6-main=6.7.*' 'qt6-multimedia=6.7.*' *>&1 | Tee-Object -FilePath qt-install.log
+          if ($LASTEXITCODE -ne 0) { throw "mamba create failed with $LASTEXITCODE (see qt-install.log)" }
           # The app's CMake looks for windeployqt; conda ships windeployqt6.
           Copy-Item 'C:\Qt\Library\bin\windeployqt6.exe' 'C:\Qt\Library\bin\windeployqt.exe' -Force
           if (-not (Test-Path 'C:\Qt\Library\bin\windeployqt.exe')) { throw 'windeployqt missing after conda - install incomplete' }
@@ -93,6 +93,7 @@ jobs:
       # ErrorActionPreference does NOT catch native exit codes in PowerShell —
       # every cmake call must be checked explicitly or a failed build passes.
       - name: Build (decoder libs, then both executables)
+        timeout-minutes: 90
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
