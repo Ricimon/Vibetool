@@ -1,11 +1,15 @@
 # Builds both vibetool executables on a Windows runner, mirroring the
 # .vscode/tasks.json flow: decoder libs first (libs/ -> libs/build), then the app.
-# When this branch itself builds green, the open-pr job opens the PR — so a
-# single push of the branch drives build, verification, and pull request.
+# A push to ci/windows drives build + verification: on green, open-pr opens the
+# PR; on failure, report-failure commits the installer log to ci/failure-log,
+# which is readable in the web UI without any credentials.
 name: Build Windows
 
 on:
+  # Pushes are scoped to ci/windows: main builds via the pull_request events
+  # (including merged closes), and the reporting branch must never retrigger.
   push:
+    branches: [ci/windows]
   pull_request:
   workflow_dispatch:
 
@@ -45,11 +49,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Invoke-WebRequest -Uri 'https://download.qt.io/official_releases/online_installers/qt-online-installer-windows-x64-online.exe' -OutFile qt-installer.exe
-          # 6.4.2 component id; if Qt has retired it, the log says so loudly and we bump this line.
-          # -accept-license agreement + -accept-licenses '*' are mandatory in silent mode:
-          # without them the installer blocks on its (invisible) license step forever.
-          & .\qt-installer.exe -silent -execute quiet -workdir C:\Qt -defaultqtdir -accept-license agreement -accept-licenses '*' -components 'qt.qt6.642.win64_msvc2019_64'
-          if ($LASTEXITCODE -ne 0) { throw "Qt installer exited $LASTEXITCODE" }
+          # License flags are mandatory in silent mode. The 15-minute cap turns any
+          # hang into a readable failure; install.log goes to report-failure.
+          $instArgs = @('-silent', '-norestart', '-log', 'install.log', '-workdir', 'C:\Qt', '-defaultqtdir',
+                        '-accept-license', 'agreement', '-accept-licenses', '*',
+                        '-components', 'qt.qt6.642.win64_msvc2019_64')
+          $p = Start-Process -FilePath .\qt-installer.exe -ArgumentList $instArgs -PassThru
+          if (-not $p.WaitForExit(900000)) { $p.Kill(); throw 'Qt installer timed out after 15 min (see install.log)' }
+          if ($p.ExitCode -ne 0) { throw "Qt installer exited with code $($p.ExitCode) (see install.log)" }
 
       - name: Store cached Qt
         if: steps.qt-cache.outputs.cache-hit != 'true'
@@ -102,3 +109,33 @@ jobs:
           } | ConvertTo-Json
           $pr = Invoke-RestMethod @headers -Method Post -Uri "$api/pulls" -Body $body -ContentType 'application/json'
           Write-Host "Opened PR # $($pr.number): $($pr.html_url)"
+
+  # Job logs are not readable anonymously, so on a build failure the installer's
+  # own log gets committed to ci/failure-log (no workflow trigger there — the
+  # push scope above excludes it) and is readable in the web UI without auth.
+  report-failure:
+    needs: build-windows
+    if: github.ref == 'refs/heads/ci/windows' && needs.build-windows.result == 'failure'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out ci/windows
+        uses: actions/checkout@v4
+        with:
+          ref: ci/windows
+          submodules: false
+
+      - name: Commit installer log to ci/failure-log
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path install.log)) { Write-Host "no install.log; nothing to report"; exit 0 }
+          Copy-Item install.log failure-install.log
+          "run=${{ github.run_id }} committed at $(Get-Date -Format s)" > failure-note.txt
+          git config user.name "RicimonAI"
+          git config user.email "ricimon.ai@local"
+          git add failure-install.log failure-note.txt
+          git commit -m "CI failure log for run ${{ github.run_id }}"
+          git push -f origin HEAD:refs/heads/ci/failure-log
