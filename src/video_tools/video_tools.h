@@ -42,6 +42,7 @@ class VideoToolsPage : public QWidget
 
 public:
     explicit VideoToolsPage(QWidget *parent = nullptr);
+    ~VideoToolsPage();
 
     QString filePath() const;   // path currently in the box (empty until a file is dropped)
 
@@ -87,6 +88,7 @@ private:
     QLabel *encodeError = nullptr;   // red "File already exists" — same as image converter's save error
     QLabel *encodesLabel = nullptr;   // one line per finished encode: "<codec> CRF n: size"
     QProcess *encoder = nullptr;      // the running ffmpeg, null when idle
+    QString encodeTarget;   // its output: removed on failure/cancel — and if the page dies mid-encode
     QStringList encodedLines;   // lines for encodesLabel, cleared when a new video is loaded
     QFrame *dropBorder = nullptr;    // blue frame drawn above everything while a drag hovers (hidden otherwise)
 };

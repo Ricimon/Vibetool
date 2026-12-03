@@ -19,6 +19,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Multimedia MultimediaWidgets)
 # Every source file, declared once — both exes are built from the same list.
 set(SOURCES
     src/main.cpp
+    src/window.cpp
     src/qt_utils.cpp
     src/image_converter/image_converter.cpp
     src/image_converter/image_decode.cpp

@@ -380,6 +380,17 @@ void VideoToolsPage::refreshStats()
                        .arg(formatSize(bytes), resolutionText, formatDuration(duration)));
 }
 
+// The window tears sub-pages down on the way back to Home: the QProcess dies
+// (and kills) with the page, and its finished signal would fire right into a
+// half-destroyed page — detach it first, then remove the partial output.
+VideoToolsPage::~VideoToolsPage()
+{
+    if (encoder != nullptr) {
+        encoder->disconnect(this);
+        QFile::remove(encodeTarget);
+    }
+}
+
 // Encode the loaded video at the entered resolution and CRF with ffmpeg, next
 // to it as <name>_<W>x<H>_crf<N>.mp4 — never overwritten. While encoding: the
 // progress bar follows ffmpeg's reported time and the X button kills the
@@ -440,8 +451,10 @@ void VideoToolsPage::startEncode(bool av1)
                                     .arg(formatSize(QFileInfo(target).size())));
             encodesLabel->setText(encodedLines.join('\n'));
             encodesLabel->show();
+            encodeTarget.clear();   // the file is a finished encode, not a partial
         } else {
             QFile::remove(target);   // canceled/failed: a partial file would block the next run
+            encodeTarget.clear();
             if (!canceled) {         // a failed encode says what went wrong, under Encode
                 encodeError->setText(ffmpegErrorMessage(ffmpegLog));
                 encodeError->show();
@@ -461,6 +474,7 @@ void VideoToolsPage::startEncode(bool av1)
     else
         args << "-c:v" << "libx264" << "-crf" << QString::number(crf);
     args << "-c:a" << "copy" << target;
+    encodeTarget = target;   // the page's destructor removes it if we die mid-encode
     encoder->start("ffmpeg", args);
     progressBar->setValue(0);
     progressRow->show();
