@@ -167,7 +167,7 @@ jobs:
             "DIAG Library exists: $(Test-Path 'C:\Qt\Library') ; bin exists: $(Test-Path 'C:\Qt\Library\bin')" | Add-Content install-trace.log
             $cwd = (Get-Location).Path
             "DIAG cwd: $cwd entries: [$(Get-ChildItem $cwd -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name -First 20 -join ', ')]" | Add-Content install-trace.log
-            $found = (Get-ChildItem $cwd -Recurse -Depth 3 -Filter 'windeployqt6.exe' -ErrorAction SilentlyContinue; Get-ChildItem C:\ -Recurse -Depth 1 -Filter 'windeployqt6.exe' -ErrorAction SilentlyContinue) | Select-Object -First 3 -ExpandProperty FullName
+            $found = ((Get-ChildItem $cwd -Recurse -Depth 3 -Filter 'windeployqt6.exe' -ErrorAction SilentlyContinue) + (Get-ChildItem C:\ -Recurse -Depth 1 -Filter 'windeployqt6.exe' -ErrorAction SilentlyContinue)) | Select-Object -First 3 -ExpandProperty FullName
             "DIAG windeployqt6 located: [$($found -join ', ')]" | Add-Content install-trace.log
           }
           Remove-Item -Recurse -Force C:\pkgs
