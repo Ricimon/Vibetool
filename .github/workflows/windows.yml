@@ -46,7 +46,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Invoke-WebRequest -Uri 'https://download.qt.io/official_releases/online_installers/qt-online-installer-windows-x64-online.exe' -OutFile qt-installer.exe
           # 6.4.2 component id; if Qt has retired it, the log says so loudly and we bump this line.
-          & .\qt-installer.exe -silent -execute quiet -workdir C:\Qt -defaultqtdir -components 'qt.qt6.642.win64_msvc2019_64'
+          # -accept-license agreement + -accept-licenses '*' are mandatory in silent mode:
+          # without them the installer blocks on its (invisible) license step forever.
+          & .\qt-installer.exe -silent -execute quiet -workdir C:\Qt -defaultqtdir -accept-license agreement -accept-licenses '*' -components 'qt.qt6.642.win64_msvc2019_64'
           if ($LASTEXITCODE -ne 0) { throw "Qt installer exited $LASTEXITCODE" }
 
       - name: Store cached Qt
