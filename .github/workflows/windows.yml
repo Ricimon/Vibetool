@@ -216,15 +216,15 @@ jobs:
           $env:Path = "$env:QT_PREFIX\Library\bin;$env:Path"
           # Tee keeps the console output AND saves it for failure reporting (job
           # logs are only readable with credentials).
-          # cl, not MinGW: the runner's PATH exposes C:\mingw64 (Strawberry), and
-          # conda Qt is MSVC-ABI — the two cannot be mixed.
-          cmake -G Ninja -S libs -B libs/build -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl *>&1 | Tee-Object -FilePath libs-configure.log
+          # VS generator: a bare Ninja configure picks up C:\mingw64 (Strawberry)
+          # from PATH, and conda Qt is MSVC-ABI — so MSVC via the VS generator.
+          cmake -G "Visual Studio 17 2022" -S libs -B libs/build *>&1 | Tee-Object -FilePath libs-configure.log
           if ($LASTEXITCODE -ne 0) { throw "libs configure failed with $LASTEXITCODE" }
-          cmake --build libs/build *>&1 | Tee-Object -FilePath libs-build.log
+          cmake --build libs/build --config Release *>&1 | Tee-Object -FilePath libs-build.log
           if ($LASTEXITCODE -ne 0) { throw "libs build failed with $LASTEXITCODE" }
-          cmake -G Ninja -S . -B build -DCMAKE_PREFIX_PATH=$env:QT_PREFIX -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl *>&1 | Tee-Object -FilePath app-configure.log
+          cmake -G "Visual Studio 17 2022" -S . -B build -DCMAKE_PREFIX_PATH=$env:QT_PREFIX *>&1 | Tee-Object -FilePath app-configure.log
           if ($LASTEXITCODE -ne 0) { throw "app configure failed with $LASTEXITCODE" }
-          cmake --build build *>&1 | Tee-Object -FilePath app-build.log
+          cmake --build build --config Release *>&1 | Tee-Object -FilePath app-build.log
           if ($LASTEXITCODE -ne 0) { throw "app build failed with $LASTEXITCODE" }
 
       - name: Upload build output (exes + deployed Qt DLLs)
