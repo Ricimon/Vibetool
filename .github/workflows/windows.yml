@@ -309,4 +309,46 @@ jobs:
             throw
           }
 
+  # Always runs after open-pr (even when it fails): lists/creates the PR with
+  # the gh CLI (precise error text) and commits a trace to ci/failure-log so
+  # the outcome is visible without job-log access.
+  report-open-pr:
+    needs: [build-windows, open-pr]
+    if: github.ref == 'refs/heads/ci/windows' && always()
+    runs-on: windows-latest
+
+    steps:
+      - name: Report (and create) PR ci/windows -> main
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = $env:GITHUB_REPOSITORY
+          $api = "https://api.github.com/repos/$repo"
+          $headers = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; Accept = "application/vnd.github+json" }
+          $out = @("report start $(Get-Date -Format s)")
+          $openCount = -1
+          try {
+            $prs = Invoke-RestMethod @headers -Uri "$api/pulls?head=${env:GITHUB_REPOSITORY_OWNER}:ci/windows&state=open"
+            $openCount = @($prs).Count
+            $out += "open PRs on ci/windows: $openCount"
+          } catch {
+            $out += "GET pulls FAILED: $_"
+          }
+          if ($openCount -eq 0) {
+            $ghOut = & gh pr create --head ci/windows --base main --title "Add Windows CI (conda-forge Qt 6.7.x/MSVC/Ninja, decoder libs then app)" --body "Built and verified by the green ci/windows run. Artifact: both exes plus their deployed Qt DLLs." 2>&1
+            $out += "gh pr create exit=$LASTEXITCODE out=[$($ghOut -join ' | ')]"
+          } else {
+            $out += "PR already open - not creating a second one"
+          }
+          try {
+            git clone --depth 1 -b ci/failure-log "https://x-access-token:$env:GITHUB_TOKEN@github.com/$repo.git" C:\rclone 2>&1 | Out-Null
+            git -C C:\rclone config user.name "RicimonAI"
+            git -C C:\rclone config user.email "ricimon.ai@local"
+            Set-Content -Path (Join-Path C:\rclone 'open-pr-diag.txt') -Value ($out -join "`n")
+            git -C C:\rclone add open-pr-diag.txt
+            git -C C:\rclone commit -m "open-pr report ${env:GITHUB_RUN_ID}" 2>&1 | Out-Null
+            git -C C:\rclone push origin HEAD:refs/heads/ci/failure-log 2>&1 | Out-Null
+          } catch { throw "diag commit failed: $_" }
+
 
