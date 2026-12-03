@@ -43,8 +43,18 @@ jobs:
           path: C:\Qt
           key: qt-6.4.2-msvc-x64
 
+      # A cached C:\Qt may be incomplete (a previous run died mid-install), so
+      # verify before trusting it; the install step runs whenever it is missing.
+      - name: Verify Qt install
+        id: qt-verify
+        shell: pwsh
+        run: |
+          $ok = Test-Path 'C:\Qt\6.4.2\msvc2019_64\bin\windeployqt.exe'
+          if (-not $ok) { Write-Host 'Qt incomplete or absent - installing'; Remove-Item -Recurse -Force C:\Qt -ErrorAction SilentlyContinue }
+          "qt-ok=$ok" | Add-Content -Path $env:GITHUB_OUTPUT
+
       - name: Install Qt 6.4.2 (MSVC x64 kit)
-        if: steps.qt-cache.outputs.cache-hit != 'true'
+        if: steps.qt-verify.outputs.qt-ok != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -68,15 +78,21 @@ jobs:
       # Qt's bin must be on PATH before ANY configure: the app's CMakeLists
       # locates windeployqt at configure time, and silently skips DLL
       # deployment if it can't find it (see .vscode/tasks.json).
+      # ErrorActionPreference does NOT catch native exit codes in PowerShell —
+      # every cmake call must be checked explicitly or a failed build passes.
       - name: Build (decoder libs, then both executables)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $env:Path = "$env:QT_PREFIX\bin;$env:Path"
           cmake -G Ninja -S libs -B libs/build
+          if ($LASTEXITCODE -ne 0) { throw "libs configure failed with $LASTEXITCODE" }
           cmake --build libs/build
+          if ($LASTEXITCODE -ne 0) { throw "libs build failed with $LASTEXITCODE" }
           cmake -G Ninja -S . -B build -DCMAKE_PREFIX_PATH=$env:QT_PREFIX
+          if ($LASTEXITCODE -ne 0) { throw "app configure failed with $LASTEXITCODE" }
           cmake --build build
+          if ($LASTEXITCODE -ne 0) { throw "app build failed with $LASTEXITCODE" }
 
       - name: Upload build output (exes + deployed Qt DLLs)
         uses: actions/upload-artifact@v4
@@ -115,7 +131,7 @@ jobs:
   # push scope above excludes it) and is readable in the web UI without auth.
   report-failure:
     needs: build-windows
-    if: github.ref == 'refs/heads/ci/windows' && needs.build-windows.result == 'failure'
+    if: always() && github.ref == 'refs/heads/ci/windows' && needs.build-windows.result == 'failure'
     runs-on: windows-latest
     permissions:
       contents: write
@@ -127,15 +143,21 @@ jobs:
           ref: ci/windows
           submodules: false
 
-      - name: Commit installer log to ci/failure-log
+      - name: Commit failure diagnostics to ci/failure-log
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if (-not (Test-Path install.log)) { Write-Host "no install.log; nothing to report"; exit 0 }
-          Copy-Item install.log failure-install.log
-          "run=${{ github.run_id }} committed at $(Get-Date -Format s)" > failure-note.txt
+          $diag = "run=${{ github.run_id }} at $(Get-Date -Format s)`n"
+          $diag += "windeployqt present: $(Test-Path 'C:\Qt\6.4.2\msvc2019_64\bin\windeployqt.exe')`n"
+          $diag += "Qt dir size (GB): $([math]::Round(((Get-ChildItem C:\Qt -Recurse -ErrorAction SilentlyContinue | Measure-Object Length).Sum / 1GB), 2))`n"
+          $diag += (cmake --version *>&1) + "`n"
+          if (Test-Path install.log) {
+            $diag += "`n--- install.log (tail 60) ---`n"
+            $diag += (Get-Content install.log -Tail 60) -join "`n"
+          }
+          Set-Content failure-diag.txt $diag
           git config user.name "RicimonAI"
           git config user.email "ricimon.ai@local"
-          git add failure-install.log failure-note.txt
+          git add failure-diag.txt
           git commit -m "CI failure log for run ${{ github.run_id }}"
           git push -f origin HEAD:refs/heads/ci/failure-log
