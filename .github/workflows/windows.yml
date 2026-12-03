@@ -216,10 +216,20 @@ jobs:
           $env:Path = "$env:QT_PREFIX\Library\bin;$env:Path"
           # Tee keeps the console output AND saves it for failure reporting (job
           # logs are only readable with credentials).
-          # MinGW (C:\mingw64, Strawberry) and LLVM Clang are on PATH and hijack
-          # Ninja configures; strip both so CMake's own vswhere-based MSVC
-          # detection wins (version-agnostic). conda Qt is MSVC-ABI.
-          $env:Path = ($env:Path -split ';' | Where-Object { $_ -notmatch 'mingw|strawberry|llvm' }) -join ';'
+          # conda Qt is MSVC-ABI, so the build must use cl. The runner has no
+          # compiler on PATH by default (and MinGW/LLVM would hijack), so load
+          # the MSVC dev env ourselves: VsDevCmd.bat (found via vswhere) + set.
+          $vsRoot = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          if (-not $vsRoot) { throw 'no Visual Studio found via vswhere' }
+          $devcmd = Join-Path $vsRoot 'Common7\Tools\VsDevCmd.bat'
+          $lines = @('@echo off', "call `"$devcmd`" -arch=amd64 -host_arch=amd64", 'set', 'exit /b 0')
+          Set-Content -Path C:\vcsetup.bat -Value $lines
+          $envDump = & cmd.exe /c C:\vcsetup.bat
+          foreach ($line in $envDump) {
+            if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { Set-Item -Path "env:$($matches[1])" -Value $matches[2] }
+          }
+          $env:Path = "$env:QT_PREFIX\Library\bin;$env:Path"
+          if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) { throw 'cl not on PATH after VsDevCmd env import' }
           cmake -G Ninja -S libs -B libs/build -DCMAKE_BUILD_TYPE=Release *>&1 | Tee-Object -FilePath libs-configure.log
           if ($LASTEXITCODE -ne 0) { throw "libs configure failed with $LASTEXITCODE" }
           cmake --build libs/build *>&1 | Tee-Object -FilePath libs-build.log
