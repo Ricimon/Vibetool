@@ -1,0 +1,102 @@
+# Builds both vibetool executables on a Windows runner, mirroring the
+# .vscode/tasks.json flow: decoder libs first (libs/ -> libs/build), then the app.
+# When this branch itself builds green, the open-pr job opens the PR — so a
+# single push of the branch drives build, verification, and pull request.
+name: Build Windows
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  QT_PREFIX: C:\Qt\6.4.2\msvc2019_64
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out (with pinned decoder submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # Qt comes from the official installer; once installed, the whole tree
+      # is cached so reruns don't pay for it again.
+      - name: Restore cached Qt
+        id: qt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\Qt
+          key: qt-6.4.2-msvc-x64
+
+      - name: Install Qt 6.4.2 (MSVC x64 kit)
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest -Uri 'https://download.qt.io/official_releases/online_installers/qt-online-installer-windows-x64-online.exe' -OutFile qt-installer.exe
+          # 6.4.2 component id; if Qt has retired it, the log says so loudly and we bump this line.
+          & .\qt-installer.exe -silent -execute quiet -workdir C:\Qt -defaultqtdir -components 'qt.qt6.642.win64_msvc2019_64'
+          if ($LASTEXITCODE -ne 0) { throw "Qt installer exited $LASTEXITCODE" }
+
+      - name: Store cached Qt
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\Qt
+          key: qt-6.4.2-msvc-x64
+
+      # Qt's bin must be on PATH before ANY configure: the app's CMakeLists
+      # locates windeployqt at configure time, and silently skips DLL
+      # deployment if it can't find it (see .vscode/tasks.json).
+      - name: Build (decoder libs, then both executables)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:Path = "$env:QT_PREFIX\bin;$env:Path"
+          cmake -G Ninja -S libs -B libs/build
+          cmake --build libs/build
+          cmake -G Ninja -S . -B build -DCMAKE_PREFIX_PATH=$env:QT_PREFIX
+          cmake --build build
+
+      - name: Upload build output (exes + deployed Qt DLLs)
+        uses: actions/upload-artifact@v4
+        with:
+          name: vibetool-windows-x64
+          path: build/bin
+
+  # Opens the PR for this branch, once, when its build is green. Guarded so a
+  # later push to the same branch never creates a second pull request.
+  open-pr:
+    needs: build-windows
+    if: github.ref == 'refs/heads/ci/windows' && needs.build-windows.result == 'success'
+    runs-on: windows-latest
+
+    steps:
+      - name: Open PR ci/windows -> main (once, on first green)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = $env:GITHUB_REPOSITORY
+          $api = "https://api.github.com/repos/$repo"
+          $headers = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; Accept = "application/vnd.github+json" }
+          $existing = Invoke-RestMethod @headers -Uri "$api/pulls?head=${env:GITHUB_REPOSITORY_OWNER}:ci/windows&state=open"
+          if (@($existing).Count -gt 0) { Write-Host "PR # $($existing[0].number) already open — nothing to do."; exit 0 }
+          $body = @{
+            title = "Add Windows CI workflow (Qt 6.4.2/MSVC/Ninja, decoder libs then app)"
+            head  = "ci/windows"
+            base  = "main"
+            body  = "Built and verified by this workflow's green run on ci/windows. Artifact: both exes plus their deployed Qt DLLs."
+          } | ConvertTo-Json
+          $pr = Invoke-RestMethod @headers -Method Post -Uri "$api/pulls" -Body $body -ContentType 'application/json'
+          Write-Host "Opened PR # $($pr.number): $($pr.html_url)"
