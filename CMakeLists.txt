@@ -57,23 +57,29 @@ target_link_libraries(vibetool-debug PRIVATE Qt6::Widgets Qt6::Multimedia Qt6::M
 # each machine must use its own directory, because the archives in there are
 # built by exactly one toolchain at a time.
 set(DEPS_BUILD "${CMAKE_CURRENT_SOURCE_DIR}/libs/build" CACHE PATH "decoder libs build directory")
-if(NOT EXISTS ${DEPS_BUILD}/libs/aom/libaom.a
-   OR NOT EXISTS ${DEPS_BUILD}/libs/libavif/libavif.a
-   OR NOT EXISTS ${DEPS_BUILD}/libs/libwebp/libwebp.a)
+# Static archives are libX.a on Linux/MinGW and libX.lib under MSVC.
+if(MSVC)
+  set(_deps_lib_ext ".lib")
+else()
+  set(_deps_lib_ext ".a")
+endif()
+if(NOT EXISTS ${DEPS_BUILD}/libs/aom/libaom${_deps_lib_ext}
+   OR NOT EXISTS ${DEPS_BUILD}/libs/libavif/libavif${_deps_lib_ext}
+   OR NOT EXISTS ${DEPS_BUILD}/libs/libwebp/libwebp${_deps_lib_ext})
     message(FATAL_ERROR "Decoder libs not built yet: run the 'build decoder libs' task (libs/ -> libs/build/) first.")
 endif()
 
 add_library(aom STATIC IMPORTED)
-set_target_properties(aom PROPERTIES IMPORTED_LOCATION ${DEPS_BUILD}/libs/aom/libaom.a)
+set_target_properties(aom PROPERTIES IMPORTED_LOCATION ${DEPS_BUILD}/libs/aom/libaom${_deps_lib_ext})
 
 add_library(avif STATIC IMPORTED)
 set_target_properties(avif PROPERTIES
-    IMPORTED_LOCATION ${DEPS_BUILD}/libs/libavif/libavif.a
+    IMPORTED_LOCATION ${DEPS_BUILD}/libs/libavif/libavif${_deps_lib_ext}
     INTERFACE_INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/libs/libavif/include)
 
 add_library(webp STATIC IMPORTED)
 set_target_properties(webp PROPERTIES
-    IMPORTED_LOCATION ${DEPS_BUILD}/libs/libwebp/libwebp.a
+    IMPORTED_LOCATION ${DEPS_BUILD}/libs/libwebp/libwebp${_deps_lib_ext}
     INTERFACE_INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/libs/libwebp/src)
 
 foreach(target vibetool vibetool-debug)
