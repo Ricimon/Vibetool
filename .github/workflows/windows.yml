@@ -273,6 +273,9 @@ jobs:
     needs: build-windows
     if: github.ref == 'refs/heads/ci/windows' && needs.build-windows.result == 'success'
     runs-on: windows-latest
+    permissions:
+      contents: write        # self-report commits to ci/failure-log
+      pull-requests: write
 
     steps:
       - name: Open PR ci/windows -> main (once, on first green)
@@ -316,6 +319,9 @@ jobs:
     needs: [build-windows, open-pr]
     if: github.ref == 'refs/heads/ci/windows' && always()
     runs-on: windows-latest
+    permissions:
+      contents: write        # trace commits + scratch refs to ci/*
+      pull-requests: write
 
     steps:
       - name: Probe git clone+push with token (scratch ref)
