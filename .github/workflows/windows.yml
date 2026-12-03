@@ -58,7 +58,7 @@ jobs:
         id: qt-verify
         shell: pwsh
         run: |
-          $ok = Test-Path 'C:\Qt\Library\bin\windeployqt.exe'
+          $ok = Test-Path 'C:\Qt\Library\bin\windeployqt6.exe'
           if (-not $ok) { Write-Host 'Qt incomplete or absent - installing'; Remove-Item -Recurse -Force C:\Qt -ErrorAction SilentlyContinue }
           "qt-ok=$ok" | Add-Content -Path $env:GITHUB_OUTPUT
 
@@ -71,9 +71,14 @@ jobs:
           & .\miniforge.exe -b -p C:\mf | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "miniforge setup failed with $LASTEXITCODE" }
           # qt6-main=6.7.* is the oldest Qt6 on win-64 that includes Multimedia.
-          & C:\mf\Scripts\conda.exe create -p C:\Qt --no-default-packages -y 'qt6-main=6.7.*' 'qt6-multimedia=6.7.*' *>&1 | Tee-Object -FilePath qt-install.log
-          if ($LASTEXITCODE -ne 0) { throw "conda create failed with $LASTEXITCODE (see qt-install.log)" }
-          if (-not (Test-Path 'C:\Qt\Library\bin\windeployqt.exe')) { throw 'conda finished but windeployqt missing - install incomplete' }
+          # mamba (libmamba, parallel fetch) with a hard cap: plain conda did not
+          # finish here in 2h; logs go to failure reporting if it fails.
+          $p = Start-Process -FilePath 'C:\mf\Scripts\mamba.exe' -ArgumentList @('create', '-p', 'C:\Qt', '--no-default-packages', '-c', 'conda-forge', '-y', 'qt6-main=6.7.*', 'qt6-multimedia=6.7.*') -PassThru -RedirectStandardOutput qt-install.log -RedirectStandardError qt-install-err.log
+          if (-not $p.WaitForExit(2400000)) { $p.Kill(); throw 'mamba create timed out after 40 min (see qt-install.log)' }
+          if ($p.ExitCode -ne 0) { throw "mamba create failed with $($p.ExitCode) (see qt-install.log)" }
+          # The app's CMake looks for windeployqt; conda ships windeployqt6.
+          Copy-Item 'C:\Qt\Library\bin\windeployqt6.exe' 'C:\Qt\Library\bin\windeployqt.exe' -Force
+          if (-not (Test-Path 'C:\Qt\Library\bin\windeployqt.exe')) { throw 'windeployqt missing after conda - install incomplete' }
 
       - name: Store cached Qt
         if: steps.qt-cache.outputs.cache-hit != 'true'
@@ -118,7 +123,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $diag = @("run=${{ github.run_id }} at $(Get-Date -Format s)")
-          foreach ($l in @('qt-install.log', 'libs-configure.log', 'libs-build.log', 'app-configure.log')) {
+          foreach ($l in @('qt-install.log', 'qt-install-err.log', 'libs-configure.log', 'libs-build.log', 'app-configure.log')) {
             if (Test-Path $l) {
               $diag += "`n=== $l (tail 120) ==="
               $diag += Get-Content $l -Tail 120
