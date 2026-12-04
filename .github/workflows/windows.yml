@@ -1,0 +1,124 @@
+# Builds vibetool.exe on a Windows runner, mirroring the .vscode/tasks.json
+# flow: decoder libs first (libs/ -> libs/build), then the app. The debug exe
+# target is local-only - CI builds and ships just vibetool.
+# Qt 6.4.2 and the MinGW compiler come from Chocolatey (qt6-base-dev package -
+# the same Qt point release as the Linux build).
+name: Build Windows
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out (with pinned decoder submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # Qt 6.4.2 + MinGW via Chocolatey's qt6-base-dev package: it runs
+      # aqtinstall, which fetches Qt 6.4.2 (win64_mingw) from Qt's online
+      # repository into C:\Qt\6.4.2\mingw_64, and pulls the pinned mingw
+      # 13.2.0 package (C:\ProgramData\mingw64\mingw64). The exact package
+      # version pins both that install script and the compiler; Qt itself is
+      # fixed at 6.4.2 inside it - deliberately the same point release as the
+      # Linux build, because Qt mangles private-API symbols per point release
+      # (QObjectPrivate's ctor is ...QtPrivate_6_4_2): a mix of two Qt
+      # versions breaks the import table and real Windows refuses to load the
+      # exe ("Entry Point Not Found") while wine silently tolerates it.
+      # /modules:qtmultimedia adds the multimedia addon (Widgets/Core/Gui/
+      # Network are already in base). The final guards stop a half-installed
+      # tree from slipping into the build.
+      - name: Install Qt 6.4.2 + MinGW (Chocolatey)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install -y qt6-base-dev --version 6.4.2.20240808 --params "'/modules:qtmultimedia'"
+          if ($LASTEXITCODE -ne 0) { throw "qt6-base-dev install failed ($LASTEXITCODE)" }
+          foreach ($f in @('C:\Qt\6.4.2\mingw_64\bin\qmake.exe', 'C:\Qt\6.4.2\mingw_64\lib\cmake\Qt6Multimedia\Qt6MultimediaConfig.cmake', 'C:\Qt\6.4.2\mingw_64\bin\windeployqt.exe', 'C:\ProgramData\mingw64\mingw64\bin\gcc.exe', 'C:\ProgramData\mingw64\mingw64\bin\g++.exe')) {
+            if (-not (Test-Path $f)) { throw "missing after install: $f" }
+          }
+          $qv = & 'C:\Qt\6.4.2\mingw_64\bin\qmake.exe' -query QT_VERSION
+          if ($qv -cnotmatch '^6\.4\.2') { throw "unexpected Qt version: $qv" }
+
+      # Mirrors .vscode/tasks.json: configure + build the decoder libs, then
+      # the app (CI builds only the vibetool target - the console debug variant
+      # stays local). The compiler is pinned explicitly to Chocolatey's MinGW
+      # (the runner image carries other toolchains that would otherwise win);
+      # Qt is found through CMAKE_PREFIX_PATH (its CMake config lands under
+      # C:\Qt\6.4.2\mingw_64\lib\cmake). Note: PowerShell does not fail on
+      # native exit codes - every cmake call is checked explicitly.
+      - name: Build (decoder libs, then the executable)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $gccBin = 'C:\ProgramData\mingw64\mingw64\bin'
+          $env:Path = "$gccBin;$env:Path"
+          # Quoted -D args: PowerShell passes unquoted "$var/arg" to native
+          # commands verbatim (no expansion) and cmake then looks for a compiler
+          # literally named '$gccBin/gcc'.
+          $cc = "$gccBin/gcc.exe"; $cxx = "$gccBin/g++.exe"
+          cmake -G Ninja -S libs -B libs/build "-DCMAKE_C_COMPILER=$cc" "-DCMAKE_CXX_COMPILER=$cxx" -DCMAKE_BUILD_TYPE=Release 2>&1 | Tee-Object libs-configure.log
+          if ($LASTEXITCODE -ne 0) { throw "libs configure failed ($LASTEXITCODE)" }
+          cmake --build libs/build 2>&1 | Tee-Object libs-build.log
+          if ($LASTEXITCODE -ne 0) { throw "libs build failed ($LASTEXITCODE)" }
+          cmake -G Ninja -S . -B build "-DCMAKE_C_COMPILER=$cc" "-DCMAKE_CXX_COMPILER=$cxx" "-DCMAKE_PREFIX_PATH=C:/Qt/6.4.2/mingw_64" -DCMAKE_BUILD_TYPE=Release 2>&1 | Tee-Object app-configure.log
+          if ($LASTEXITCODE -ne 0) { throw "app configure failed ($LASTEXITCODE)" }
+          # One target: CMakeLists declares two exes, CI ships only vibetool.
+          cmake --build build --target vibetool 2>&1 | Tee-Object app-build.log
+          if ($LASTEXITCODE -ne 0) { throw "app build failed ($LASTEXITCODE)" }
+
+      # Deploy the Qt + MinGW runtime next to the exe: windeployqt
+      # (Qt DLLs + plugins, incl. the multimedia/ffmpeg backend), then the
+      # MinGW CRT (windeployqt omits it) and a fixed-point import closure:
+      # copy every non-system DLL that any deployed file imports and the
+      # toolchain provides, until nothing new appears - windeployqt stops at
+      # direct imports and does not follow an imported library's own chain.
+      - name: Deploy Qt runtime next to the exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $qtBin = 'C:\Qt\6.4.2\mingw_64\bin'
+          $gccBin = 'C:\ProgramData\mingw64\mingw64\bin'
+          $env:Path = "$qtBin;$gccBin;$env:Path"
+          & "$qtBin\windeployqt.exe" "build/bin/vibetool.exe" 2>&1 | Tee-Object -FilePath deploy-vibetool.log
+          if ($LASTEXITCODE -ne 0) { throw "windeployqt failed for vibetool" }
+          foreach ($crt in @('libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll')) {
+            if (-not (Test-Path "$gccBin\$crt")) { throw "CRT DLL missing from toolchain: $crt" }
+            Copy-Item "$gccBin\$crt" "build/bin/$crt" -Force
+          }
+          $destDir = 'build\bin'
+          $srcDir = $gccBin
+          $objdump = $null
+          foreach ($c in @('x86_64-w64-mingw32-objdump.exe', 'objdump.exe')) {
+            if (Test-Path (Join-Path $srcDir $c)) { $objdump = Join-Path $srcDir $c; break }
+          }
+          if (-not $objdump) { throw "MinGW objdump missing from toolchain bin: $srcDir" }
+          $have = @{}
+          Get-ChildItem $destDir -Recurse -File | ForEach-Object { $have[$_.Name] = $true }
+          $changed = $true
+          while ($changed) {
+            $changed = $false
+            foreach ($f in Get-ChildItem $destDir -Recurse -File | Where-Object { $_.Extension -eq '.exe' -or $_.Extension -eq '.dll' }) {
+              $imports = & $objdump -p $f.FullName 2>$null | Select-String 'DLL Name:' | ForEach-Object { ($_ -replace '.*: ', '').Trim() }
+              foreach ($d in $imports) {
+                if ($have[$d]) { continue }
+                $src = Join-Path $srcDir $d
+                if (Test-Path $src) { Copy-Item $src -Destination $destDir; $have[$d] = $true; $changed = $true }
+              }
+            }
+          }
+
+      - name: Upload build output (exe + deployed Qt DLLs)
+        uses: actions/upload-artifact@v4
+        with:
+          name: vibetool-windows-x64
+          path: build/bin

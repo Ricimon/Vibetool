@@ -57,6 +57,7 @@ target_link_libraries(vibetool-debug PRIVATE Qt6::Widgets Qt6::Multimedia Qt6::M
 # each machine must use its own directory, because the archives in there are
 # built by exactly one toolchain at a time.
 set(DEPS_BUILD "${CMAKE_CURRENT_SOURCE_DIR}/libs/build" CACHE PATH "decoder libs build directory")
+# Static archives are libX.a (Linux and MinGW - the only two toolchains in use).
 if(NOT EXISTS ${DEPS_BUILD}/libs/aom/libaom.a
    OR NOT EXISTS ${DEPS_BUILD}/libs/libavif/libavif.a
    OR NOT EXISTS ${DEPS_BUILD}/libs/libwebp/libwebp.a)
