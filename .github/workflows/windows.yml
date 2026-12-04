@@ -73,7 +73,11 @@ jobs:
           # 'deploy DLLs' task). Qt's own CMake auto-deploy is wired at configure
           # time and did not engage here, so deploy explicitly.
           foreach ($exe in @('vibetool', 'vibetool-debug')) {
-            & 'C:\msys64\mingw64\bin\windeployqt.exe' "build/bin/$exe.exe" 2>&1 | Tee-Object -FilePath "deploy-$exe.log"
+          # -system-dependencies: the 6.12.0 windeployqt stops at ffmpeg's direct imports
+          # (avcodec-63.dll) and does not copy its own import chain (libdav1d, libSvtAv1Enc,
+          # libaom, libzstd, ...), which a clean Windows machine cannot provide; the flag
+          # copies the full system-dependency closure of everything deployed.
+          & 'C:\msys64\mingw64\bin\windeployqt.exe' -system-dependencies "build/bin/$exe.exe" 2>&1 | Tee-Object -FilePath "deploy-$exe.log"
             if ($LASTEXITCODE -ne 0) { throw "windeployqt failed for $exe" }
           }
           # windeployqt did not copy the MinGW CRT even though every binary imports
