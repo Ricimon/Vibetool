@@ -60,11 +60,15 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $gccBin = 'C:\ProgramData\mingw64\mingw64\bin'
           $env:Path = "$gccBin;$env:Path"
-          cmake -G Ninja -S libs -B libs/build -DCMAKE_C_COMPILER=$gccBin/gcc.exe -DCMAKE_CXX_COMPILER=$gccBin/g++.exe -DCMAKE_BUILD_TYPE=Release 2>&1 | Tee-Object libs-configure.log
+          # Quoted -D args: PowerShell passes unquoted "$var/arg" to native
+          # commands verbatim (no expansion) and cmake then looks for a compiler
+          # literally named '$gccBin/gcc'.
+          $cc = "$gccBin/gcc.exe"; $cxx = "$gccBin/g++.exe"
+          cmake -G Ninja -S libs -B libs/build "-DCMAKE_C_COMPILER=$cc" "-DCMAKE_CXX_COMPILER=$cxx" -DCMAKE_BUILD_TYPE=Release 2>&1 | Tee-Object libs-configure.log
           if ($LASTEXITCODE -ne 0) { throw "libs configure failed ($LASTEXITCODE)" }
           cmake --build libs/build 2>&1 | Tee-Object libs-build.log
           if ($LASTEXITCODE -ne 0) { throw "libs build failed ($LASTEXITCODE)" }
-          cmake -G Ninja -S . -B build -DCMAKE_C_COMPILER=$gccBin/gcc.exe -DCMAKE_CXX_COMPILER=$gccBin/g++.exe -DCMAKE_PREFIX_PATH=C:/Qt/6.4.2/mingw_64 -DCMAKE_BUILD_TYPE=Release 2>&1 | Tee-Object app-configure.log
+          cmake -G Ninja -S . -B build "-DCMAKE_C_COMPILER=$cc" "-DCMAKE_CXX_COMPILER=$cxx" "-DCMAKE_PREFIX_PATH=C:/Qt/6.4.2/mingw_64" -DCMAKE_BUILD_TYPE=Release 2>&1 | Tee-Object app-configure.log
           if ($LASTEXITCODE -ne 0) { throw "app configure failed ($LASTEXITCODE)" }
           cmake --build build 2>&1 | Tee-Object app-build.log
           if ($LASTEXITCODE -ne 0) { throw "app build failed ($LASTEXITCODE)" }
