@@ -1,8 +1,8 @@
 # Builds both vibetool executables on a Windows runner, mirroring the
 # .vscode/tasks.json flow: decoder libs first (libs/ -> libs/build), then the app.
 # Qt and the compiler come from the runner's MSYS2 (MinGW - the same toolchain
-# as local development). On green, open-pr opens the PR; on failure, the build
-# logs are committed to ci/failure-log.
+# as local development). On failure, the build logs are committed to
+# ci/failure-log.
 name: Build Windows
 
 on:
@@ -17,14 +17,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
-  pull-requests: write
-
 jobs:
   build-windows:
     runs-on: windows-latest
-    # Job-level permissions replace the workflow's for this job.
+    # contents:write lets the failure-publish step push to ci/failure-log.
     permissions:
       contents: write
     timeout-minutes: 45
@@ -105,29 +101,3 @@ jobs:
           git add failure-diag.txt
           git commit -m "CI failure log for run ${{ github.run_id }}"
           git push -f origin HEAD:refs/heads/ci/failure-log
-
-  # Opens the PR for this branch, once, when its build is green. Guarded so a
-  # later push to the same branch never creates a second pull request.
-  open-pr:
-    needs: build-windows
-    if: github.ref == 'refs/heads/ci/windows' && needs.build-windows.result == 'success'
-    runs-on: windows-latest
-
-    steps:
-      - name: Open PR ci/windows -> main (once, on first green)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $repo = $env:GITHUB_REPOSITORY
-          # -Headers takes the whole hashtable; splatting @headers binds the keys
-          # as parameter names (there is no -Accept parameter). If neither token
-          # source is set, there is nothing to retry, so skip.
-          $token = $env:GITHUB_TOKEN
-          if (-not $token) { $token = (Get-Item env:PR_CREATOR_TOKEN -ErrorAction SilentlyContinue).Value }
-          if (-not $token) { Write-Host "No token available - skipping PR creation."; exit 0 }
-          $headers = @{ Authorization = "Bearer $token"; Accept = "application/vnd.github+json" }
-          $existing = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repo/pulls?head=${env:GITHUB_REPOSITORY_OWNER}:ci/windows&state=open"
-          if (@($existing).Count -gt 0) { Write-Host "PR # $($existing[0].number) already open - nothing to do."; exit 0 }
-          $body = @{ title = "Add Windows CI (MSYS2 MinGW Qt6/Ninja, decoder libs then app)"; head = "ci/windows"; base = "main"; body = "Built and verified by this workflow's green run on ci/windows. Qt and the compiler come from the runner's MSYS2 (MinGW), matching local development. Artifact: both exes plus their deployed Qt DLLs." } | ConvertTo-Json
-          $pr = Invoke-RestMethod -Headers $headers -Method Post -Uri "https://api.github.com/repos/$repo/pulls" -Body $body -ContentType 'application/json'
-          Write-Host "Opened PR # $($pr.number): $($pr.html_url)"
