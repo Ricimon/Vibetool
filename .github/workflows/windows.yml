@@ -69,6 +69,12 @@ jobs:
             & 'C:\msys64\mingw64\bin\windeployqt.exe' "build/bin/$exe.exe" 2>&1 | Tee-Object -FilePath "deploy-$exe.log"
             if ($LASTEXITCODE -ne 0) { throw "windeployqt failed for $exe" }
           }
+          # windeployqt did not copy the MinGW CRT even though every binary imports
+          # it; on a machine without MSYS2 on PATH the exes would fail to load.
+          foreach ($crt in @('libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll')) {
+            if (-not (Test-Path "C:\msys64\mingw64\bin\$crt")) { throw "CRT DLL missing from toolchain: $crt" }
+            Copy-Item "C:\msys64\mingw64\bin\$crt" "build/bin/$crt" -Force
+          }
 
       - name: Upload build output (exes + deployed Qt DLLs)
         uses: actions/upload-artifact@v4
