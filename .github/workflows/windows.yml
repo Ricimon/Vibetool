@@ -5,9 +5,6 @@
 name: Build Windows
 
 on:
-  # Pushes are scoped to ci/windows: main builds via the pull_request events.
-  push:
-    branches: [ci/windows]
   pull_request:
   workflow_dispatch:
 
