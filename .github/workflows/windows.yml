@@ -78,7 +78,7 @@ jobs:
           # 'deploy DLLs' task). Qt's own CMake auto-deploy is wired at configure
           # time and did not engage here, so deploy explicitly.
           foreach ($exe in @('vibetool', 'vibetool-debug')) {
-            & 'C:\msys64\mingw64\bin\windeployqt.exe' "build/bin/$exe.exe" 2>&1 | Tee-Object -AppendPath deploy-$exe.log
+            & 'C:\msys64\mingw64\bin\windeployqt.exe' "build/bin/$exe.exe" 2>&1 | Tee-Object -FilePath "deploy-$exe.log"
             if ($LASTEXITCODE -ne 0) { throw "windeployqt failed for $exe" }
           }
 
