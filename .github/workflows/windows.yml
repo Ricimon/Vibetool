@@ -73,11 +73,7 @@ jobs:
           # 'deploy DLLs' task). Qt's own CMake auto-deploy is wired at configure
           # time and did not engage here, so deploy explicitly.
           foreach ($exe in @('vibetool', 'vibetool-debug')) {
-          # -system-dependencies: the 6.12.0 windeployqt stops at ffmpeg's direct imports
-          # (avcodec-63.dll) and does not copy its own import chain (libdav1d, libSvtAv1Enc,
-          # libaom, libzstd, ...), which a clean Windows machine cannot provide; the flag
-          # copies the full system-dependency closure of everything deployed.
-          & 'C:\msys64\mingw64\bin\windeployqt.exe' -system-dependencies "build/bin/$exe.exe" 2>&1 | Tee-Object -FilePath "deploy-$exe.log"
+          & 'C:\msys64\mingw64\bin\windeployqt.exe' "build/bin/$exe.exe" 2>&1 | Tee-Object -FilePath "deploy-$exe.log"
             if ($LASTEXITCODE -ne 0) { throw "windeployqt failed for $exe" }
           }
           # windeployqt did not copy the MinGW CRT even though every binary imports
@@ -85,6 +81,30 @@ jobs:
           foreach ($crt in @('libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll')) {
             if (-not (Test-Path "C:\msys64\mingw64\bin\$crt")) { throw "CRT DLL missing from toolchain: $crt" }
             Copy-Item "C:\msys64\mingw64\bin\$crt" "build/bin/$crt" -Force
+          }
+
+          # The pinned 6.12.0 windeployqt stops at Qt + ffmpeg's direct imports and does not
+          # follow an imported library's own import chain (no -system-dependencies flag in this
+          # version), so e.g. avcodec-63.dll ships with libdav1d/libzstd/libaom missing and a
+          # clean Windows machine cannot load it. Fixed point: copy every non-system DLL that any
+          # deployed file imports and the toolchain provides, until nothing new appears.
+          $destDir = 'build\bin'
+          $srcDir = 'C:\msys64\mingw64\bin'
+          $objdump = Join-Path $srcDir 'x86_64-w64-mingw32-objdump.exe'
+          if (-not (Test-Path $objdump)) { throw "MinGW objdump missing: $objdump" }
+          $have = @{}
+          Get-ChildItem $destDir -Recurse -File | ForEach-Object { $have[$_.Name] = $true }
+          $changed = $true
+          while ($changed) {
+            $changed = $false
+            foreach ($f in Get-ChildItem $destDir -Recurse -File | Where-Object { $_.Extension -eq '.exe' -or $_.Extension -eq '.dll' }) {
+              $imports = & $objdump -p $f.FullName 2>$null | Select-String 'DLL Name:' | ForEach-Object { ($_ -replace '.*: ', '').Trim() }
+              foreach ($d in $imports) {
+                if ($have[$d]) { continue }
+                $src = Join-Path $srcDir $d
+                if (Test-Path $src) { Copy-Item $src -Destination $destDir; $have[$d] = $true; $changed = $true }
+              }
+            }
           }
 
       - name: Upload build output (exes + deployed Qt DLLs)
