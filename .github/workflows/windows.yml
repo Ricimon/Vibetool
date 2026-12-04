@@ -74,6 +74,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "app configure failed ($LASTEXITCODE)" }
           cmake --build build 2>&1 | Tee-Object app-build.log
           if ($LASTEXITCODE -ne 0) { throw "app build failed ($LASTEXITCODE)" }
+          # Deploy the Qt + MinGW runtime DLLs next to each exe (same as the local
+          # 'deploy DLLs' task). Qt's own CMake auto-deploy is wired at configure
+          # time and did not engage here, so deploy explicitly.
+          foreach ($exe in @('vibetool', 'vibetool-debug')) {
+            & 'C:\msys64\mingw64\bin\windeployqt.exe' "build/bin/$exe.exe" 2>&1 | Tee-Object -AppendPath deploy-$exe.log
+            if ($LASTEXITCODE -ne 0) { throw "windeployqt failed for $exe" }
+          }
 
       - name: Upload build output (exes + deployed Qt DLLs)
         uses: actions/upload-artifact@v4
@@ -89,7 +96,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $diag = @("run=${{ github.run_id }} at $(Get-Date -Format s)")
-          foreach ($l in @('libs-configure.log', 'libs-build.log', 'app-configure.log', 'app-build.log')) {
+          foreach ($l in @('libs-configure.log', 'libs-build.log', 'app-configure.log', 'app-build.log', 'deploy-vibetool.log', 'deploy-vibetool-debug.log')) {
             if (Test-Path $l) { $diag += "`n=== $l (tail 120) ==="; $diag += Get-Content $l -Tail 120 }
           }
           Set-Content failure-diag.txt ($diag -join "`n")
