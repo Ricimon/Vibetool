@@ -37,10 +37,17 @@ jobs:
 
       # MinGW toolchain + Qt6 from MSYS2, as on a local machine. The Qt6 CMake
       # config lands in C:\msys64\mingw64 (lib/cmake/Qt6, bin/windeployqt.exe).
+      # qt6-multimedia is no longer in any repo database, so it is installed as
+      # a signed local package from the primary mirror; its dependencies
+      # (ffmpeg etc.) resolve from the repos.
       - name: Install MinGW + Qt6 (MSYS2)
         shell: pwsh
         run: |
-          & 'C:\msys64\usr\bin\bash.exe' -lc 'pacman -Sy --noconfirm mingw-w64-x86_64-gcc mingw-w64-x86_64-qt6-base mingw-w64-x86_64-qt6-multimedia'
+          $ErrorActionPreference = 'Stop'
+          $pkg = 'https://repo.msys2.org/mingw/x86_64/mingw-w64-x86_64-qt6-multimedia-6.12.0-1-any.pkg.tar.zst'
+          curl.exe -fsSL -o C:\mm.pkg.tar.zst "$pkg"; if ($LASTEXITCODE) { throw "download failed: $pkg" }
+          curl.exe -fsSL -o C:\mm.pkg.tar.zst.sig "$pkg.sig"; if ($LASTEXITCODE) { throw "signature download failed" }
+          & 'C:\msys64\usr\bin\bash.exe' -lc 'pacman -Sy --noconfirm mingw-w64-x86_64-gcc mingw-w64-x86_64-qt6-base && pacman -U --noconfirm C:/mm.pkg.tar.zst'
           if ($LASTEXITCODE -ne 0) { throw 'pacman install failed' }
 
       # Mirrors .vscode/tasks.json: configure + build the decoder libs, then the
