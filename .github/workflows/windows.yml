@@ -1,7 +1,7 @@
 # Builds both vibetool executables on a Windows runner, mirroring the
 # .vscode/tasks.json flow: decoder libs first (libs/ -> libs/build), then the app.
-# Qt and the compiler come from the runner's MSYS2 (MinGW - the same toolchain
-# as local development).
+# Qt 6.4.2 and the MinGW compiler come from Chocolatey (qt6-base-dev package -
+# the same Qt point release as the Linux build).
 name: Build Windows
 
 on:
@@ -23,75 +23,77 @@ jobs:
         with:
           submodules: recursive
 
-      # MinGW toolchain + Qt6 from MSYS2, as on a local machine. The Qt6 CMake
-      # config lands in C:\msys64\mingw64 (lib/cmake/Qt6, bin/windeployqt.exe).
-      # qt6-multimedia (and the ffmpeg it bundles with) is no longer in any repo
-      # database - and no 6.12.1 multimedia package exists on the mirror either
-      # (404) - so multimedia + ffmpeg are installed as signed local packages from
-      # the primary mirror, PINNED to 6.12.0-1. qt6-base must come from that SAME
-      # pinned version: Qt tags private-API symbols with the exact point release
-      # (QObjectPrivate's ctor is mangled ...QtPrivate_6_12_0 in 6.12.0 but
-      # ...QtPrivate_6_12_1 in 6.12.1), so a repo-resolved qt6-base plus a pinned
-      # multimedia breaks the import table: Qt6Multimedia.dll imports the
-      # 6.12.0-tagged ctor from Qt6Core.dll and real Windows refuses to load it
-      # ("Entry Point Not Found") while wine silently tolerates the dangling
-      # import. The final test guards against pacman silently skipping a package
-      # (it exits 0 when it asks a question nobody can answer).
-      - name: Install MinGW + Qt6 (MSYS2)
+      # Qt 6.4.2 + MinGW via Chocolatey's qt6-base-dev package: it runs
+      # aqtinstall, which fetches Qt 6.4.2 (win64_mingw) from Qt's online
+      # repository into C:\Qt\6.4.2\mingw_64, and pulls the pinned mingw
+      # 13.2.0 package (C:\ProgramData\mingw64\mingw64). The exact package
+      # version pins both that install script and the compiler; Qt itself is
+      # fixed at 6.4.2 inside it - deliberately the same point release as the
+      # Linux build, because Qt mangles private-API symbols per point release
+      # (QObjectPrivate's ctor is ...QtPrivate_6_4_2): a mix of two Qt
+      # versions breaks the import table and real Windows refuses to load the
+      # exe ("Entry Point Not Found") while wine silently tolerates it.
+      # /modules:qtmultimedia adds the multimedia addon (Widgets/Core/Gui/
+      # Network are already in base). The final guards stop a half-installed
+      # tree from slipping into the build.
+      - name: Install Qt 6.4.2 + MinGW (Chocolatey)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $base = 'https://repo.msys2.org/mingw/x86_64'
-          foreach ($name in @('mingw-w64-x86_64-qt6-base-6.12.0-1-any', 'mingw-w64-x86_64-qt6-multimedia-ffmpeg-6.12.0-1-any', 'mingw-w64-x86_64-qt6-multimedia-6.12.0-1-any')) {
-            curl.exe -fsSL -o "C:\$name.pkg.tar.zst" "$base/$name.pkg.tar.zst"; if ($LASTEXITCODE) { throw "download failed: $name" }
-            curl.exe -fsSL -o "C:\$name.pkg.tar.zst.sig" "$base/$name.pkg.tar.zst.sig"; if ($LASTEXITCODE) { throw "signature download failed: $name" }
+          choco install -y qt6-base-dev --version 6.4.2.20240808 --params "'/modules:qtmultimedia'"
+          if ($LASTEXITCODE -ne 0) { throw "qt6-base-dev install failed ($LASTEXITCODE)" }
+          foreach ($f in @('C:\Qt\6.4.2\mingw_64\bin\qmake.exe', 'C:\Qt\6.4.2\mingw_64\lib\cmake\Qt6Multimedia\Qt6MultimediaConfig.cmake', 'C:\Qt\6.4.2\mingw_64\bin\windeployqt.exe', 'C:\ProgramData\mingw64\mingw64\bin\gcc.exe', 'C:\ProgramData\mingw64\mingw64\bin\g++.exe')) {
+            if (-not (Test-Path $f)) { throw "missing after install: $f" }
           }
-          & 'C:\msys64\usr\bin\bash.exe' -lc 'pacman -Sy --noconfirm mingw-w64-x86_64-gcc && pacman -U --noconfirm C:/mingw-w64-x86_64-qt6-base-6.12.0-1-any.pkg.tar.zst C:/mingw-w64-x86_64-qt6-multimedia-ffmpeg-6.12.0-1-any.pkg.tar.zst C:/mingw-w64-x86_64-qt6-multimedia-6.12.0-1-any.pkg.tar.zst && test -e /mingw64/lib/cmake/Qt6Multimedia/Qt6MultimediaConfig.cmake'
-          if ($LASTEXITCODE -ne 0) { throw 'pacman install failed or Qt6Multimedia missing' }
+          $qv = & 'C:\Qt\6.4.2\mingw_64\bin\qmake.exe' -query QT_VERSION
+          if ($qv -cnotmatch '^6\.4\.2') { throw "unexpected Qt version: $qv" }
 
-      # Mirrors .vscode/tasks.json: configure + build the decoder libs, then the
-      # app. Qt's CMake integration wires windeployqt as a POST_BUILD step at
-      # configure time, so the DLLs land next to the exes in build/bin (that
-      # lookup needs windeployqt on PATH - hence the mingw64 bin prepend). The
-      # compiler is pinned explicitly: the image's LLVM would otherwise win.
-      # Note: PowerShell does not fail on native exit codes - every cmake call
-      # is checked explicitly.
+      # Mirrors .vscode/tasks.json: configure + build the decoder libs, then
+      # the app. The compiler is pinned explicitly to Chocolatey's MinGW
+      # (the runner image carries other toolchains that would otherwise win);
+      # Qt is found through CMAKE_PREFIX_PATH (its CMake config lands under
+      # C:\Qt\6.4.2\mingw_64\lib\cmake). Note: PowerShell does not fail on
+      # native exit codes - every cmake call is checked explicitly.
       - name: Build (decoder libs, then both executables)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $env:Path = "C:\msys64\mingw64\bin;$env:Path"
-          cmake -G Ninja -S libs -B libs/build -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release 2>&1 | Tee-Object libs-configure.log
+          $gccBin = 'C:\ProgramData\mingw64\mingw64\bin'
+          $env:Path = "$gccBin;$env:Path"
+          cmake -G Ninja -S libs -B libs/build -DCMAKE_C_COMPILER=$gccBin/gcc.exe -DCMAKE_CXX_COMPILER=$gccBin/g++.exe -DCMAKE_BUILD_TYPE=Release 2>&1 | Tee-Object libs-configure.log
           if ($LASTEXITCODE -ne 0) { throw "libs configure failed ($LASTEXITCODE)" }
           cmake --build libs/build 2>&1 | Tee-Object libs-build.log
           if ($LASTEXITCODE -ne 0) { throw "libs build failed ($LASTEXITCODE)" }
-          cmake -G Ninja -S . -B build -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_PREFIX_PATH=C:/msys64/mingw64 -DCMAKE_BUILD_TYPE=Release 2>&1 | Tee-Object app-configure.log
+          cmake -G Ninja -S . -B build -DCMAKE_C_COMPILER=$gccBin/gcc.exe -DCMAKE_CXX_COMPILER=$gccBin/g++.exe -DCMAKE_PREFIX_PATH=C:/Qt/6.4.2/mingw_64 -DCMAKE_BUILD_TYPE=Release 2>&1 | Tee-Object app-configure.log
           if ($LASTEXITCODE -ne 0) { throw "app configure failed ($LASTEXITCODE)" }
           cmake --build build 2>&1 | Tee-Object app-build.log
           if ($LASTEXITCODE -ne 0) { throw "app build failed ($LASTEXITCODE)" }
-          # Deploy the Qt + MinGW runtime DLLs next to each exe (same as the local
-          # 'deploy DLLs' task). Qt's own CMake auto-deploy is wired at configure
-          # time and did not engage here, so deploy explicitly.
+
+      # Deploy the Qt + MinGW runtime next to each exe: windeployqt per exe
+      # (Qt DLLs + plugins, incl. the multimedia/ffmpeg backend), then the
+      # MinGW CRT (windeployqt omits it) and a fixed-point import closure:
+      # copy every non-system DLL that any deployed file imports and the
+      # toolchain provides, until nothing new appears - windeployqt stops at
+      # direct imports and does not follow an imported library's own chain.
+      - name: Deploy Qt runtime next to the exes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $qtBin = 'C:\Qt\6.4.2\mingw_64\bin'
+          $gccBin = 'C:\ProgramData\mingw64\mingw64\bin'
+          $env:Path = "$qtBin;$gccBin;$env:Path"
           foreach ($exe in @('vibetool', 'vibetool-debug')) {
-          & 'C:\msys64\mingw64\bin\windeployqt.exe' "build/bin/$exe.exe" 2>&1 | Tee-Object -FilePath "deploy-$exe.log"
+            & "$qtBin\windeployqt.exe" "build/bin/$exe.exe" 2>&1 | Tee-Object -FilePath "deploy-$exe.log"
             if ($LASTEXITCODE -ne 0) { throw "windeployqt failed for $exe" }
           }
-          # windeployqt did not copy the MinGW CRT even though every binary imports
-          # it; on a machine without MSYS2 on PATH the exes would fail to load.
           foreach ($crt in @('libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll')) {
-            if (-not (Test-Path "C:\msys64\mingw64\bin\$crt")) { throw "CRT DLL missing from toolchain: $crt" }
-            Copy-Item "C:\msys64\mingw64\bin\$crt" "build/bin/$crt" -Force
+            if (-not (Test-Path "$gccBin\$crt")) { throw "CRT DLL missing from toolchain: $crt" }
+            Copy-Item "$gccBin\$crt" "build/bin/$crt" -Force
           }
-
-          # The pinned 6.12.0 windeployqt stops at Qt + ffmpeg's direct imports and does not
-          # follow an imported library's own import chain (no -system-dependencies flag in this
-          # version), so e.g. avcodec-63.dll ships with libdav1d/libzstd/libaom missing and a
-          # clean Windows machine cannot load it. Fixed point: copy every non-system DLL that any
-          # deployed file imports and the toolchain provides, until nothing new appears.
           $destDir = 'build\bin'
-          $srcDir = 'C:\msys64\mingw64\bin'
+          $srcDir = $gccBin
           $objdump = $null
-          foreach ($c in @('objdump.exe', 'x86_64-w64-mingw32-objdump.exe')) {
+          foreach ($c in @('x86_64-w64-mingw32-objdump.exe', 'objdump.exe')) {
             if (Test-Path (Join-Path $srcDir $c)) { $objdump = Join-Path $srcDir $c; break }
           }
           if (-not $objdump) { throw "MinGW objdump missing from toolchain bin: $srcDir" }
