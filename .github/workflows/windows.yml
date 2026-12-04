@@ -90,8 +90,11 @@ jobs:
           # deployed file imports and the toolchain provides, until nothing new appears.
           $destDir = 'build\bin'
           $srcDir = 'C:\msys64\mingw64\bin'
-          $objdump = Join-Path $srcDir 'x86_64-w64-mingw32-objdump.exe'
-          if (-not (Test-Path $objdump)) { throw "MinGW objdump missing: $objdump" }
+          $objdump = $null
+          foreach ($c in @('objdump.exe', 'x86_64-w64-mingw32-objdump.exe')) {
+            if (Test-Path (Join-Path $srcDir $c)) { $objdump = Join-Path $srcDir $c; break }
+          }
+          if (-not $objdump) { throw "MinGW objdump missing from toolchain bin: $srcDir" }
           $have = @{}
           Get-ChildItem $destDir -Recurse -File | ForEach-Object { $have[$_.Name] = $true }
           $changed = $true
