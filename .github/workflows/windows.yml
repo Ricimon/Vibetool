@@ -37,18 +37,22 @@ jobs:
 
       # MinGW toolchain + Qt6 from MSYS2, as on a local machine. The Qt6 CMake
       # config lands in C:\msys64\mingw64 (lib/cmake/Qt6, bin/windeployqt.exe).
-      # qt6-multimedia is no longer in any repo database, so it is installed as
-      # a signed local package from the primary mirror; its dependencies
-      # (ffmpeg etc.) resolve from the repos.
+      # qt6-multimedia (and the ffmpeg it bundles with) is no longer in any repo
+      # database, so both are installed as signed local packages from the
+      # primary mirror; gcc, qt6-base and all other dependencies resolve from
+      # the repos. The final test guards against pacman silently skipping a
+      # package (it exits 0 when it asks a question nobody can answer).
       - name: Install MinGW + Qt6 (MSYS2)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $pkg = 'https://repo.msys2.org/mingw/x86_64/mingw-w64-x86_64-qt6-multimedia-6.12.0-1-any.pkg.tar.zst'
-          curl.exe -fsSL -o C:\mm.pkg.tar.zst "$pkg"; if ($LASTEXITCODE) { throw "download failed: $pkg" }
-          curl.exe -fsSL -o C:\mm.pkg.tar.zst.sig "$pkg.sig"; if ($LASTEXITCODE) { throw "signature download failed" }
-          & 'C:\msys64\usr\bin\bash.exe' -lc 'pacman -Sy --noconfirm mingw-w64-x86_64-gcc mingw-w64-x86_64-qt6-base && pacman -U --noconfirm C:/mm.pkg.tar.zst'
-          if ($LASTEXITCODE -ne 0) { throw 'pacman install failed' }
+          $base = 'https://repo.msys2.org/mingw/x86_64'
+          foreach ($name in @('mingw-w64-x86_64-qt6-multimedia-ffmpeg-6.12.0-1-any', 'mingw-w64-x86_64-qt6-multimedia-6.12.0-1-any')) {
+            curl.exe -fsSL -o "C:\$name.pkg.tar.zst" "$base/$name.pkg.tar.zst"; if ($LASTEXITCODE) { throw "download failed: $name" }
+            curl.exe -fsSL -o "C:\$name.pkg.tar.zst.sig" "$base/$name.pkg.tar.zst.sig"; if ($LASTEXITCODE) { throw "signature download failed: $name" }
+          }
+          & 'C:\msys64\usr\bin\bash.exe' -lc 'pacman -Sy --noconfirm mingw-w64-x86_64-gcc mingw-w64-x86_64-qt6-base && pacman -U --noconfirm C:/mingw-w64-x86_64-qt6-multimedia-ffmpeg-6.12.0-1-any.pkg.tar.zst C:/mingw-w64-x86_64-qt6-multimedia-6.12.0-1-any.pkg.tar.zst && test -e /mingw64/lib/cmake/Qt6Multimedia/Qt6MultimediaConfig.cmake'
+          if ($LASTEXITCODE -ne 0) { throw 'pacman install failed or Qt6Multimedia missing' }
 
       # Mirrors .vscode/tasks.json: configure + build the decoder libs, then the
       # app. Qt's CMake integration wires windeployqt as a POST_BUILD step at
