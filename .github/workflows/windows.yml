@@ -1,13 +1,11 @@
 # Builds both vibetool executables on a Windows runner, mirroring the
 # .vscode/tasks.json flow: decoder libs first (libs/ -> libs/build), then the app.
 # Qt and the compiler come from the runner's MSYS2 (MinGW - the same toolchain
-# as local development). On failure, the build logs are committed to
-# ci/failure-log.
+# as local development).
 name: Build Windows
 
 on:
-  # Pushes are scoped to ci/windows: main builds via the pull_request events,
-  # and the reporting branch must never retrigger.
+  # Pushes are scoped to ci/windows: main builds via the pull_request events.
   push:
     branches: [ci/windows]
   pull_request:
@@ -20,9 +18,6 @@ concurrency:
 jobs:
   build-windows:
     runs-on: windows-latest
-    # contents:write lets the failure-publish step push to ci/failure-log.
-    permissions:
-      contents: write
     timeout-minutes: 45
 
     steps:
@@ -83,21 +78,3 @@ jobs:
         with:
           name: vibetool-windows-x64
           path: build/bin
-
-      # On failure, commit the build logs to ci/failure-log so they stay readable
-      # without job-log credentials.
-      - name: Publish failure diagnostics to ci/failure-log
-        if: failure() && github.ref == 'refs/heads/ci/windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $diag = @("run=${{ github.run_id }} at $(Get-Date -Format s)")
-          foreach ($l in @('libs-configure.log', 'libs-build.log', 'app-configure.log', 'app-build.log', 'deploy-vibetool.log', 'deploy-vibetool-debug.log')) {
-            if (Test-Path $l) { $diag += "`n=== $l (tail 120) ==="; $diag += Get-Content $l -Tail 120 }
-          }
-          Set-Content failure-diag.txt ($diag -join "`n")
-          git config user.name "RicimonAI"
-          git config user.email "ricimon.ai@local"
-          git add failure-diag.txt
-          git commit -m "CI failure log for run ${{ github.run_id }}"
-          git push -f origin HEAD:refs/heads/ci/failure-log
