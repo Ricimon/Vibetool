@@ -26,20 +26,27 @@ jobs:
       # MinGW toolchain + Qt6 from MSYS2, as on a local machine. The Qt6 CMake
       # config lands in C:\msys64\mingw64 (lib/cmake/Qt6, bin/windeployqt.exe).
       # qt6-multimedia (and the ffmpeg it bundles with) is no longer in any repo
-      # database, so both are installed as signed local packages from the
-      # primary mirror; gcc, qt6-base and all other dependencies resolve from
-      # the repos. The final test guards against pacman silently skipping a
-      # package (it exits 0 when it asks a question nobody can answer).
+      # database - and no 6.12.1 multimedia package exists on the mirror either
+      # (404) - so multimedia + ffmpeg are installed as signed local packages from
+      # the primary mirror, PINNED to 6.12.0-1. qt6-base must come from that SAME
+      # pinned version: Qt tags private-API symbols with the exact point release
+      # (QObjectPrivate's ctor is mangled ...QtPrivate_6_12_0 in 6.12.0 but
+      # ...QtPrivate_6_12_1 in 6.12.1), so a repo-resolved qt6-base plus a pinned
+      # multimedia breaks the import table: Qt6Multimedia.dll imports the
+      # 6.12.0-tagged ctor from Qt6Core.dll and real Windows refuses to load it
+      # ("Entry Point Not Found") while wine silently tolerates the dangling
+      # import. The final test guards against pacman silently skipping a package
+      # (it exits 0 when it asks a question nobody can answer).
       - name: Install MinGW + Qt6 (MSYS2)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $base = 'https://repo.msys2.org/mingw/x86_64'
-          foreach ($name in @('mingw-w64-x86_64-qt6-multimedia-ffmpeg-6.12.0-1-any', 'mingw-w64-x86_64-qt6-multimedia-6.12.0-1-any')) {
+          foreach ($name in @('mingw-w64-x86_64-qt6-base-6.12.0-1-any', 'mingw-w64-x86_64-qt6-multimedia-ffmpeg-6.12.0-1-any', 'mingw-w64-x86_64-qt6-multimedia-6.12.0-1-any')) {
             curl.exe -fsSL -o "C:\$name.pkg.tar.zst" "$base/$name.pkg.tar.zst"; if ($LASTEXITCODE) { throw "download failed: $name" }
             curl.exe -fsSL -o "C:\$name.pkg.tar.zst.sig" "$base/$name.pkg.tar.zst.sig"; if ($LASTEXITCODE) { throw "signature download failed: $name" }
           }
-          & 'C:\msys64\usr\bin\bash.exe' -lc 'pacman -Sy --noconfirm mingw-w64-x86_64-gcc mingw-w64-x86_64-qt6-base && pacman -U --noconfirm C:/mingw-w64-x86_64-qt6-multimedia-ffmpeg-6.12.0-1-any.pkg.tar.zst C:/mingw-w64-x86_64-qt6-multimedia-6.12.0-1-any.pkg.tar.zst && test -e /mingw64/lib/cmake/Qt6Multimedia/Qt6MultimediaConfig.cmake'
+          & 'C:\msys64\usr\bin\bash.exe' -lc 'pacman -Sy --noconfirm mingw-w64-x86_64-gcc && pacman -U --noconfirm C:/mingw-w64-x86_64-qt6-base-6.12.0-1-any.pkg.tar.zst C:/mingw-w64-x86_64-qt6-multimedia-ffmpeg-6.12.0-1-any.pkg.tar.zst C:/mingw-w64-x86_64-qt6-multimedia-6.12.0-1-any.pkg.tar.zst && test -e /mingw64/lib/cmake/Qt6Multimedia/Qt6MultimediaConfig.cmake'
           if ($LASTEXITCODE -ne 0) { throw 'pacman install failed or Qt6Multimedia missing' }
 
       # Mirrors .vscode/tasks.json: configure + build the decoder libs, then the
