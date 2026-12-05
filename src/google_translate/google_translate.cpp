@@ -53,6 +53,9 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
 
     input = new QTextEdit(this);
     input->setPlaceholderText("Type something");
+    // Plain text only: dropped or pasted formatted text must not bring its colors
+    // and styles into the field - the translation request carries plain text anyway.
+    input->setAcceptRichText(false);
 
     // The answer goes here; read-only because the page is the one that writes it.
     output = new QTextEdit(this);
