@@ -11,9 +11,9 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QPushButton>
 #include <QRadioButton>
 #include <QTextEdit>
+#include <QTimer>
 #include <QUrlQuery>
 #include <QVBoxLayout>
 
@@ -91,7 +91,7 @@ static QString languageLabel(const QString &code)
 
 GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     : QWidget(parent), nam(nullptr), fromBox(nullptr), toBox(nullptr),
-      input(nullptr), translateBtn(nullptr), output(nullptr), errorLine(nullptr),
+      input(nullptr), debounceTimer(nullptr), output(nullptr), errorLine(nullptr),
       srcRadios{}, dstRadios{}, srcAutoRadio(nullptr), autoLanded(false),
       programmaticChange(false)
 {
@@ -144,7 +144,11 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     output->setReadOnly(true);
     output->setPlaceholderText("Translation");
 
-    translateBtn = new QPushButton("Translate", this);
+    // The input translates itself; the timer is one-shot, so a burst of keystrokes
+    // ends in one request - the send waits a second after typing goes quiet.
+    debounceTimer = new QTimer(this);
+    debounceTimer->setSingleShot(true);
+    debounceTimer->setInterval(1000);
 
     // Quick picks beside each text box: source languages right of the input,
     // target languages right of the output. Not exclusive with each other on
@@ -193,8 +197,7 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     QHBoxLayout *langRow = new QHBoxLayout();
     langRow->addWidget(fromBox);
     langRow->addWidget(toBox);
-    langRow->addStretch();          // the language boxes hug the left, the button the right edge
-    langRow->addWidget(translateBtn);
+    langRow->addStretch();          // the language boxes hug the left
 
     errorLine = new QLabel(this);
     errorLine->setStyleSheet("color: red;");
@@ -209,7 +212,7 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     layout->addWidget(errorLine);   // beneath the output (hidden unless there is a failure)
 
     nam = new QNetworkAccessManager(this);   // parented: in-flight requests die with the page
-    QObject::connect(translateBtn, &QPushButton::clicked, this, [this]() { doTranslate(); });
+    QObject::connect(debounceTimer, &QTimer::timeout, this, [this]() { doTranslate(); });
 
     // The combos are the truth: whatever set them (a user, or detection below),
     // the radio buttons mirror what is picked. A change we started ourselves
@@ -221,10 +224,16 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     });
     connect(toBox, &QComboBox::currentIndexChanged, this, [this](int) { syncRadios(); });
 
-    // A cleared input starts fresh: plain "Auto detect", nothing detection picked.
+    // The input translates itself: any change restarts the one-second countdown;
+    // a cleared input cancels it and starts fresh - plain "Auto detect", nothing
+    // detection picked.
     connect(input, &QTextEdit::textChanged, this, [this]() {
-        if (input->toPlainText().isEmpty())
+        if (input->toPlainText().isEmpty()) {
+            debounceTimer->stop();
             resetForNewRequest();
+            return;
+        }
+        debounceTimer->start();
     });
 
     syncRadios();   // the boxes already hold languages: mirror them on first show

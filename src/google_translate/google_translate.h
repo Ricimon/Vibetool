@@ -6,7 +6,7 @@
 
 class QComboBox;
 class QLabel;
-class QPushButton;
+class QTimer;
 class QRadioButton;
 class QTextEdit;
 class QNetworkAccessManager;
@@ -34,7 +34,7 @@ private:
     QComboBox *fromBox;             // source language; index 0 = auto-detect by the server
     QComboBox *toBox;               // target language
     QTextEdit *input;               // what to translate
-    QPushButton *translateBtn;
+    QTimer *debounceTimer;          // one-shot: the request goes out a second after the last keystroke
     QTextEdit *output;              // the translated text (read-only)
     QLabel *errorLine;              // red line beneath the output, hidden unless something failed
 
