@@ -17,7 +17,6 @@
 
 
 #include "qt_utils.h"
-#include "google_translate/google_translate.h"
 #include "image_converter/image_converter.h"
 #include "video_tools/video_tools.h"
 
@@ -74,14 +73,10 @@ QWidget *createMainWindow()
     QPushButton *videoBtn = createQPushButtonWithWordWrap(home, "Video tools");
     videoBtn->setObjectName("videoToolsButton");
     videoBtn->setFixedSize(buttonSize);
-    QPushButton *translateBtn = createQPushButtonWithWordWrap(home, "Google Translate");
-    translateBtn->setObjectName("googleTranslateButton");
-    translateBtn->setFixedSize(buttonSize);
 
     QHBoxLayout *topRow = new QHBoxLayout();
     topRow->addWidget(converterBtn);
     topRow->addWidget(videoBtn);
-    topRow->addWidget(translateBtn);
     topRow->addStretch();          // stretch after the buttons pushes them to the left edge (top-left corner)
 
     QVBoxLayout *homeLayout = new QVBoxLayout(home);
@@ -114,13 +109,6 @@ QWidget *createMainWindow()
     // The sub-page lives in the video_tools/ folder, built per visit.
     QObject::connect(videoBtn, &QPushButton::clicked, [enterSubPage, windowDrag]() {
         VideoToolsPage *page = new VideoToolsPage();
-        page->installEventFilter(windowDrag);
-        enterSubPage(page);
-    });
-
-    // The sub-page lives in the google_translate/ folder, built per visit.
-    QObject::connect(translateBtn, &QPushButton::clicked, [enterSubPage, windowDrag]() {
-        GoogleTranslatePage *page = new GoogleTranslatePage();
         page->installEventFilter(windowDrag);
         enterSubPage(page);
     });
