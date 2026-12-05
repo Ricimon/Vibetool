@@ -1,5 +1,6 @@
 #include "google_translate.h"
 
+#include <QButtonGroup>
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -10,6 +11,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QTextEdit>
 #include <QUrlQuery>
 #include <QVBoxLayout>
@@ -34,9 +36,49 @@ const Language commonLanguages[] = {
     {"ar", "Arabic"},
 };
 
+// The quick picks beside each text box: the language code the combos use and
+// the label on the radio buttons.
+struct QuickLang { const char *code; const char *label; };
+
+const QuickLang quickLangs[] = {
+    {"en", "English"},
+    {"zh-CN", "Chinese"},
+    {"ja", "Japanese"},
+};
+
+static int indexForCode(const QComboBox *box, const QString &code)
+{
+    for (int i = 0; i < box->count(); ++i)
+        if (box->itemData(i).toString() == code)
+            return i;
+    return -1;
+}
+
+// Which quick pick the detected language belongs to - or none.
+static const char *quickSelectCode(const QString &sl)
+{
+    if (sl == "en")
+        return quickLangs[0].code;
+    if (sl == "zh" || sl == "zh-CN" || sl == "zh-TW")
+        return quickLangs[1].code;   // any zh reading lands on the Simplified pick
+    if (sl == "ja")
+        return quickLangs[2].code;
+    return nullptr;
+}
+
+// The label for a language code; outside the list the code itself is shown.
+static QString languageLabel(const QString &code)
+{
+    for (const Language &lang : commonLanguages)
+        if (QString::fromLatin1(lang.code) == code)
+            return QString::fromLatin1(lang.label);
+    return code;
+}
+
 GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     : QWidget(parent), nam(nullptr), fromBox(nullptr), toBox(nullptr),
-      input(nullptr), translateBtn(nullptr), output(nullptr), errorLine(nullptr)
+      input(nullptr), translateBtn(nullptr), output(nullptr), errorLine(nullptr),
+      srcRadios{}, dstRadios{}, autoLanded(false), programmaticChange(false)
 {
     QLabel *content = new QLabel("Google Translate", this);
     content->setAlignment(Qt::AlignCenter);
@@ -64,6 +106,42 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
 
     translateBtn = new QPushButton("Translate", this);
 
+    // Quick picks beside each text box: source languages right of the input,
+    // target languages right of the output. Not exclusive with each other on
+    // purpose - when the box holds any other language, all of them sit off.
+    QButtonGroup *srcPicks = new QButtonGroup(this);
+    srcPicks->setExclusive(false);
+    QButtonGroup *dstPicks = new QButtonGroup(this);
+    dstPicks->setExclusive(false);
+    QVBoxLayout *srcColumn = new QVBoxLayout();
+    QVBoxLayout *dstColumn = new QVBoxLayout();
+    for (size_t i = 0; i < sizeof(quickLangs) / sizeof(*quickLangs); ++i) {
+        const QuickLang &lang = quickLangs[i];
+        const char *code = lang.code;
+
+        QRadioButton *src = new QRadioButton(QString::fromLatin1(lang.label), this);
+        src->setObjectName(QLatin1String("src") + QLatin1String(lang.label));
+        srcColumn->addWidget(src);
+        srcPicks->addButton(src);
+        srcRadios[i] = src;
+        connect(src, &QRadioButton::clicked, this, [this, code]() { quickPick(fromBox, code); });
+
+        QRadioButton *dst = new QRadioButton(QString::fromLatin1(lang.label), this);
+        dst->setObjectName(QLatin1String("dst") + QLatin1String(lang.label));
+        dstColumn->addWidget(dst);
+        dstPicks->addButton(dst);
+        dstRadios[i] = dst;
+        connect(dst, &QRadioButton::clicked, this, [this, code]() { quickPick(toBox, code); });
+    }
+
+    QHBoxLayout *inputRow = new QHBoxLayout();
+    inputRow->addWidget(input);
+    inputRow->addLayout(srcColumn);
+
+    QHBoxLayout *outputRow = new QHBoxLayout();
+    outputRow->addWidget(output);
+    outputRow->addLayout(dstColumn);
+
     QHBoxLayout *langRow = new QHBoxLayout();
     langRow->addWidget(fromBox);
     langRow->addWidget(toBox);
@@ -77,17 +155,87 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
 
     QVBoxLayout *layout = new QVBoxLayout(this);
     layout->addWidget(content);
-    layout->addWidget(input);
+    layout->addLayout(inputRow);
     layout->addLayout(langRow);
-    layout->addWidget(output);
+    layout->addLayout(outputRow);
     layout->addWidget(errorLine);   // beneath the output (hidden unless there is a failure)
 
     nam = new QNetworkAccessManager(this);   // parented: in-flight requests die with the page
     QObject::connect(translateBtn, &QPushButton::clicked, this, [this]() { doTranslate(); });
+
+    // The combos are the truth: whatever set them (a user, or detection below),
+    // the radio buttons mirror what is picked. A change we started ourselves
+    // skips the "user moved it" part.
+    connect(fromBox, &QComboBox::currentIndexChanged, this, [this](int) {
+        if (!programmaticChange)
+            autoLanded = false;
+        syncRadios();
+    });
+    connect(toBox, &QComboBox::currentIndexChanged, this, [this](int) { syncRadios(); });
+
+    // A cleared input starts fresh: plain "Auto detect", nothing detection picked.
+    connect(input, &QTextEdit::textChanged, this, [this]() {
+        if (input->toPlainText().isEmpty())
+            resetForNewRequest();
+    });
+
+    syncRadios();   // the boxes already hold languages: mirror them on first show
+}
+
+void GoogleTranslatePage::quickPick(QComboBox *box, const char *code)
+{
+    autoLanded = false;   // from here on the choice is the user's, not detection's
+    programmaticChange = true;
+    box->setCurrentIndex(indexForCode(box, QString::fromLatin1(code)));
+    programmaticChange = false;
+    syncRadios();   // also when the index did not move: a re-click must still land
+}
+
+void GoogleTranslatePage::syncRadios()
+{
+    const QString srcCode = fromBox->currentData().toString();
+    const QString dstCode = toBox->currentData().toString();
+    for (size_t i = 0; i < sizeof(quickLangs) / sizeof(*quickLangs); ++i) {
+        const QString code = QString::fromLatin1(quickLangs[i].code);
+        srcRadios[i]->setChecked(srcCode == code);
+        dstRadios[i]->setChecked(dstCode == code);
+    }
+}
+
+// The endpoint reports what it worked out of an auto-detect request. Keep that
+// on the auto entry - "Auto detect (Japanese)" - and, when it is one of the
+// quick picks, land the box on it.
+void GoogleTranslatePage::noteDetected(const QString &sl)
+{
+    if (sl.isEmpty())
+        return;
+    programmaticChange = true;
+    fromBox->setItemText(0, QStringLiteral("Auto detect (") + languageLabel(sl) + ")");
+    const char *code = quickSelectCode(sl);
+    if (code && fromBox->currentIndex() == 0) {   // still on auto: land on the pick
+        autoLanded = true;
+        fromBox->setCurrentIndex(indexForCode(fromBox, QString::fromLatin1(code)));
+    }
+    programmaticChange = false;
+}
+
+// A new request - or a cleared input - starts from plain "Auto detect"; a
+// detection pick is undone, but a language the user picked stays put.
+void GoogleTranslatePage::resetForNewRequest()
+{
+    programmaticChange = true;
+    fromBox->setItemText(0, QStringLiteral("Auto detect"));
+    if (autoLanded) {
+        autoLanded = false;
+        fromBox->setCurrentIndex(0);
+    }
+    programmaticChange = false;
 }
 
 void GoogleTranslatePage::doTranslate()
 {
+    resetForNewRequest();   // every request goes out from plain "Auto detect"
+
     const QString text = input->toPlainText().trimmed();
     if (text.isEmpty())
         return;   // nothing typed yet: no request
@@ -104,6 +252,7 @@ void GoogleTranslatePage::doTranslate()
 
     // The three form fields the endpoint takes.
     QUrlQuery body;
+    const bool autoDetecting = fromBox->currentData().toString() == "auto";
     body.addQueryItem("sl", fromBox->currentData().toString());
     body.addQueryItem("tl", toBox->currentData().toString());
     body.addQueryItem("q", text);
@@ -112,7 +261,7 @@ void GoogleTranslatePage::doTranslate()
     // The answer arrives on finished; the page's lifetime owns it - if the user
     // goes Home mid-request, this object disconnects with the page and the
     // network manager cleans the request up.
-    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, autoDetecting]() {
         reply->deleteLater();
 
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -155,5 +304,17 @@ void GoogleTranslatePage::doTranslate()
 
         output->setPlainText(result);
         errorLine->hide();   // a stale failure line from before would mislead
+
+        if (autoDetecting) {
+            // What the server worked out: "src", or the first of ld_result.srclangs.
+            QString sl = doc.object().value("src").toString();
+            if (sl.isEmpty()) {
+                const QJsonArray langs = doc.object().value("ld_result").toObject()
+                                                     .value("srclangs").toArray();
+                if (!langs.isEmpty())
+                    sl = langs.first().toString();
+            }
+            noteDetected(sl);
+        }
     });
 }
