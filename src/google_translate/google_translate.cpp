@@ -42,9 +42,20 @@ struct QuickLang { const char *code; const char *label; };
 
 const QuickLang quickLangs[] = {
     {"en", "English"},
-    {"zh-CN", "Chinese"},
+    {"zh-CN", "Chinese (Simplified)"},
+    {"zh-TW", "Chinese (Traditional)"},
     {"ja", "Japanese"},
 };
+
+// "src" + "Chinese (Simplified)" becomes "srcChineseSimplified": a stable name per radio.
+static QString radioName(const char *prefix, const char *label)
+{
+    QString name = QLatin1String(prefix);
+    for (const QChar &ch : QString::fromLatin1(label))
+        if (!ch.isSpace() && ch != QLatin1Char('(') && ch != QLatin1Char(')'))
+            name += ch;
+    return name;
+}
 
 static int indexForCode(const QComboBox *box, const QString &code)
 {
@@ -58,11 +69,13 @@ static int indexForCode(const QComboBox *box, const QString &code)
 static const char *quickSelectCode(const QString &sl)
 {
     if (sl == "en")
-        return quickLangs[0].code;
-    if (sl == "zh" || sl == "zh-CN" || sl == "zh-TW")
-        return quickLangs[1].code;   // any zh reading lands on the Simplified pick
+        return "en";
     if (sl == "ja")
-        return quickLangs[2].code;
+        return "ja";
+    if (sl == "zh-TW")
+        return "zh-TW";
+    if (sl == "zh" || sl == "zh-CN")
+        return "zh-CN";   // a plain zh reading counts as Simplified
     return nullptr;
 }
 
@@ -78,7 +91,8 @@ static QString languageLabel(const QString &code)
 GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     : QWidget(parent), nam(nullptr), fromBox(nullptr), toBox(nullptr),
       input(nullptr), translateBtn(nullptr), output(nullptr), errorLine(nullptr),
-      srcRadios{}, dstRadios{}, autoLanded(false), programmaticChange(false)
+      srcRadios{}, dstRadios{}, srcAutoRadio(nullptr), autoLanded(false),
+      programmaticChange(false)
 {
     QLabel *content = new QLabel("Google Translate", this);
     content->setAlignment(Qt::AlignCenter);
@@ -115,19 +129,27 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     dstPicks->setExclusive(false);
     QVBoxLayout *srcColumn = new QVBoxLayout();
     QVBoxLayout *dstColumn = new QVBoxLayout();
+
+    // The auto-detect pick leads the source column; it mirrors index 0 of the box.
+    srcAutoRadio = new QRadioButton("Auto detect", this);
+    srcAutoRadio->setObjectName(QStringLiteral("srcAutoDetect"));
+    srcColumn->addWidget(srcAutoRadio);
+    srcPicks->addButton(srcAutoRadio);
+    connect(srcAutoRadio, &QRadioButton::clicked, this, [this]() { quickPick(fromBox, "auto"); });
+
     for (size_t i = 0; i < sizeof(quickLangs) / sizeof(*quickLangs); ++i) {
         const QuickLang &lang = quickLangs[i];
         const char *code = lang.code;
 
         QRadioButton *src = new QRadioButton(QString::fromLatin1(lang.label), this);
-        src->setObjectName(QLatin1String("src") + QLatin1String(lang.label));
+        src->setObjectName(radioName("src", lang.label));
         srcColumn->addWidget(src);
         srcPicks->addButton(src);
         srcRadios[i] = src;
         connect(src, &QRadioButton::clicked, this, [this, code]() { quickPick(fromBox, code); });
 
         QRadioButton *dst = new QRadioButton(QString::fromLatin1(lang.label), this);
-        dst->setObjectName(QLatin1String("dst") + QLatin1String(lang.label));
+        dst->setObjectName(radioName("dst", lang.label));
         dstColumn->addWidget(dst);
         dstPicks->addButton(dst);
         dstRadios[i] = dst;
@@ -200,6 +222,7 @@ void GoogleTranslatePage::syncRadios()
         srcRadios[i]->setChecked(srcCode == code);
         dstRadios[i]->setChecked(dstCode == code);
     }
+    srcAutoRadio->setChecked(srcCode == "auto");   // the auto entry is source-side only
 }
 
 // The endpoint reports what it worked out of an auto-detect request. Keep that
