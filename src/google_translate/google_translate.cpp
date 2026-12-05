@@ -129,6 +129,10 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
         fromBox->setMinimumWidth(overhead + fm.boundingRect(QStringLiteral("Auto detect - ") + widestLabel).width());
     }
 
+    // The target box never carries the auto entry, but it keeps the source width so
+    // the two stay aligned in their row.
+    toBox->setMinimumWidth(fromBox->minimumWidth());
+
     input = new QTextEdit(this);
     input->setPlaceholderText("Type something");
     // Plain text only: dropped or pasted formatted text must not bring its colors
