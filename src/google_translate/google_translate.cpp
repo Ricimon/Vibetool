@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QFontMetrics>
 #include <QLabel>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -105,6 +106,27 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     for (const Language &lang : commonLanguages) {
         fromBox->addItem(QString::fromLatin1(lang.label), QString::fromLatin1(lang.code));
         toBox->addItem(QString::fromLatin1(lang.label), QString::fromLatin1(lang.code));
+    }
+
+    // The auto entry is the longest text the source box ever shows -
+    // "Auto detect - <language>" - and Qt sizes the box from its initial items,
+    // so give it a minimum for that form: the box's own frame-and-arrow overhead
+    // (its hint minus its widest initial item) plus the longest auto entry text.
+    {
+        const QFontMetrics fm(fromBox->font());
+        int widestItem = 0;
+        for (int i = 0; i < fromBox->count(); ++i)
+            widestItem = qMax(widestItem, fm.boundingRect(fromBox->itemText(i)).width());
+        const int overhead = qMax(0, fromBox->sizeHint().width() - widestItem);
+
+        QString widestLabel;
+        for (const Language &lang : commonLanguages)
+        {
+            const QString label = QString::fromLatin1(lang.label);
+            if (fm.boundingRect(label).width() > fm.boundingRect(widestLabel).width())
+                widestLabel = label;
+        }
+        fromBox->setMinimumWidth(overhead + fm.boundingRect(QStringLiteral("Auto detect - ") + widestLabel).width());
     }
 
     input = new QTextEdit(this);
@@ -226,14 +248,14 @@ void GoogleTranslatePage::syncRadios()
 }
 
 // The endpoint reports what it worked out of an auto-detect request. Keep that
-// on the auto entry - "Auto detect (Japanese)" - and, when it is one of the
+// on the auto entry - "Auto detect - Japanese" - and, when it is one of the
 // quick picks, land the box on it.
 void GoogleTranslatePage::noteDetected(const QString &sl)
 {
     if (sl.isEmpty())
         return;
     programmaticChange = true;
-    fromBox->setItemText(0, QStringLiteral("Auto detect (") + languageLabel(sl) + ")");
+    fromBox->setItemText(0, QStringLiteral("Auto detect - ") + languageLabel(sl));
     const char *code = quickSelectCode(sl);
     if (code && fromBox->currentIndex() == 0) {   // still on auto: land on the pick
         autoLanded = true;
