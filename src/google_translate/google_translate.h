@@ -11,11 +11,12 @@ class QRadioButton;
 class QTextEdit;
 class QNetworkAccessManager;
 
-// The Google Translate sub-page. Type text, pick a source (or let the server
-// detect it) and target language, press Translate: the page POSTs the text to
-// the translate.google.com endpoint the website itself uses - the same single
-// request the @vitalets/google-translate-api v9 library sends (no page fetch,
-// no tokens) - and shows the sentences that come back beneath the input.
+// The Google Translate sub-page. Type text and pick a source (or let the server
+// detect it) and target language: a second after typing goes quiet the page
+// POSTs the text to the translate.google.com endpoint the website itself uses -
+// the same single request the @vitalets/google-translate-api v9 library sends
+// (no page fetch, no tokens) - and shows the sentences that come back beneath
+// the input.
 class GoogleTranslatePage : public QWidget
 {
     Q_OBJECT
