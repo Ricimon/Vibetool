@@ -1,18 +1,24 @@
 #include "google_translate.h"
 
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QComboBox>
+#include <QEventLoop>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QFontMetrics>
 #include <QLabel>
+#include <QMutex>
 #include <QNetworkAccessManager>
+#include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QRegularExpression>
+#include <QThread>
 #include <QTextEdit>
 #include <QTimer>
 #include <QUrlQuery>
@@ -49,7 +55,127 @@ const QuickLang quickLangs[] = {
     {"ja", "Japanese"},
 };
 
-// "src" + "Chinese (Simplified)" becomes "srcChineseSimplified": a stable name per radio.
+// The endpoint both paths POST to: dt=t splits sentences, dt=rm carries readings,
+// dj=1 answers in plain JSON.
+static const char *const kSingleEndpoint =
+    "https://translate.google.com/translate_a/single?client=at&dt=t&dt=rm&dj=1";
+
+// Public egresses for proxy mode. A background thread polls free-proxy-list.net's
+// Google-verified list and liveness-tests fresh candidates (one tiny request
+// each) until a handful of usable IPs are queued; page requests then borrow one
+// at a time, and an egress that fails in the field simply never comes back.
+// It runs for the whole process: proxy mode can be needed on any visit to the
+// page, and the loop costs nothing but one small request per pass.
+class EgressMiner : public QThread
+{
+public:
+    static EgressMiner &instance()
+    {
+        // Deliberately never destroyed: the thread outlives every page, and a
+        // running QThread must not be destructed - the process reaps it at exit.
+        static EgressMiner *const miner = new EgressMiner();
+        return *miner;
+    }
+
+    // Take one live egress, or the empty string if none is queued yet.
+    QString takeOne()
+    {
+        QMutexLocker lock(&mutex);
+        if (queue.isEmpty())
+            return {};
+        return queue.takeFirst();
+    }
+
+protected:
+    void run() override
+    {
+        QNetworkAccessManager nam;   // thread-local: this thread owns that manager's events
+
+        auto fetch = [&](const QByteArray &form, const QString &egress) -> QByteArray {
+            QNetworkRequest request(egress.isEmpty()
+                ? QUrl(QStringLiteral("https://free-proxy-list.net/google-proxy.html"))
+                : QUrl(QLatin1String(kSingleEndpoint)));
+            if (!form.isEmpty())
+                // Same content type the real request sends: the endpoint distinguishes.
+                request.setHeader(QNetworkRequest::ContentTypeHeader,
+                                  "application/x-www-form-urlencoded;charset=utf-8");
+            // The manager's proxy is snapshotted by each request at start, so it
+            // may change between posts - the list fetch goes direct.
+            if (egress.isEmpty()) {
+                nam.setProxy(QNetworkProxy());   // NoProxy: never borrow a tunnel for the list
+            } else {
+                const int sep = egress.lastIndexOf(QLatin1Char(':'));
+                QNetworkProxy proxy;
+                proxy.setType(QNetworkProxy::HttpProxy);
+                proxy.setHostName(egress.left(sep));
+                proxy.setPort(egress.mid(sep + 1).toUShort());
+                nam.setProxy(proxy);
+            }
+            QEventLoop loop;
+            // Free proxies answer within seconds or not at all: 10s is the cut-off.
+            QTimer::singleShot(egress.isEmpty() ? 15000 : 10000, &loop, &QEventLoop::quit);
+            QNetworkReply *reply = form.isEmpty() ? nam.get(request) : nam.post(request, form);
+            QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+            loop.exec();
+            const QByteArray data = reply->readAll();
+            reply->deleteLater();
+            return data;
+        };
+
+        auto waitMs = [](int ms) {
+            QEventLoop loop;
+            QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+            loop.exec();
+        };
+
+        static const QRegularExpression candidate(
+            QStringLiteral("hd-ip'>([0-9]{1,3}(?:\\.[0-9]{1,3}){3}:[0-9]+)"));
+
+        while (true) {
+            const QByteArray listHtml = fetch({}, {});
+            QSet<QString> fresh;
+            for (auto it = candidate.globalMatch(QString::fromUtf8(listHtml)); it.hasNext(); )
+                fresh.insert(it.next().captured(1));
+
+            int testedThisPass = 0;
+            for (const QString &egress : fresh) {
+                if (testedThisPass >= 8)
+                    break;
+                bool already = false;
+                {
+                    QMutexLocker lock(&mutex);
+                    already = tried.contains(egress);
+                    if (!already)
+                        tried.insert(egress);
+                }
+                if (already)
+                    continue;
+                ++testedThisPass;
+
+                // Live means: the endpoint answers this IP with real JSON.
+                const QByteArray answer = fetch(QByteArrayLiteral("sl=ja&tl=en&q=test"), egress);
+                const QJsonDocument doc = QJsonDocument::fromJson(answer);
+                if (doc.isObject() && doc.object().contains(QLatin1String("sentences"))) {
+                    QMutexLocker lock(&mutex);
+                    queue.append(egress);
+                    if (queue.size() >= 5)
+                        break;   // a full buffer: repoll in a moment
+                }
+            }
+            waitMs(45000);   // pace the repolls between list refreshes
+        }
+    }
+
+private:
+    EgressMiner()
+    {
+        start();
+    }
+
+    QMutex mutex;
+    QStringList queue;    // egresses handed out, in order
+    QSet<QString> tried;  // candidates already liveness-tested this run
+};
 static QString radioName(const char *prefix, const char *label)
 {
     QString name = QLatin1String(prefix);
@@ -78,9 +204,11 @@ static QString languageLabel(const QString &code)
 
 
 GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
-    : QWidget(parent), nam(nullptr), fromBox(nullptr), toBox(nullptr),
-      input(nullptr), debounceTimer(nullptr), output(nullptr), errorLine(nullptr),
-      srcRadios{}, dstRadios{}, srcAutoRadio(nullptr), programmaticChange(false)
+    : QWidget(parent), nam(nullptr), proxyNam(nullptr), fromBox(nullptr), toBox(nullptr),
+      useProxyCheck(nullptr), input(nullptr), debounceTimer(nullptr), output(nullptr),
+      srcReading(nullptr), dstReading(nullptr), errorLine(nullptr),
+      srcRadios{}, dstRadios{}, srcAutoRadio(nullptr), programmaticChange(false),
+      sendOutstanding(false)
 {
     QLabel *content = new QLabel("Google Translate", this);
     content->setAlignment(Qt::AlignCenter);
@@ -138,6 +266,18 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     output->setReadOnly(true);
     output->setPlaceholderText("Translation");
 
+    // Readings, when the endpoint sends them (dt=rm): a quiet line under each box.
+    // Hidden unless the answer actually carries one for this text and pair.
+    srcReading = new QLabel(this);
+    srcReading->setObjectName(QStringLiteral("srcReading"));
+    dstReading = new QLabel(this);
+    dstReading->setObjectName(QStringLiteral("dstReading"));
+    for (QLabel *reading : {srcReading, dstReading}) {
+        reading->setStyleSheet("color: #7a7a7a;");
+        reading->setWordWrap(true);
+        reading->hide();
+    }
+
     // The input translates itself; the timer is one-shot, so a burst of keystrokes
     // ends in one request - the send waits a second after typing goes quiet.
     debounceTimer = new QTimer(this);
@@ -184,17 +324,38 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
         connect(dst, &QRadioButton::clicked, this, [this, code]() { quickPick(toBox, code); });
     }
 
+    // Each reading sits inside the row of its box, in a block stacked under the
+    // box itself - so it can never run past the box's right edge, and both wrap
+    // at exactly the width the text above them does.
+    QVBoxLayout *srcBlock = new QVBoxLayout();
+    srcBlock->addWidget(input);
+    srcBlock->addWidget(srcReading);   // hidden unless the answer carries one
+
+    QVBoxLayout *dstBlock = new QVBoxLayout();
+    dstBlock->addWidget(output);
+    dstBlock->addWidget(dstReading);   // hidden unless the answer carries one
+
     QHBoxLayout *inputRow = new QHBoxLayout();
-    inputRow->addWidget(input);
+    inputRow->addLayout(srcBlock);
     inputRow->addLayout(srcColumn);
 
     QHBoxLayout *outputRow = new QHBoxLayout();
-    outputRow->addWidget(output);
+    outputRow->addLayout(dstBlock);
     outputRow->addLayout(dstColumn);
+
+    // Right of the target box: opt in to routing through a public egress. Off by
+    // default - direct requests are the normal path and the page does not touch
+    // any proxy until this is checked.
+    useProxyCheck = new QCheckBox("Use proxy", this);
+    useProxyCheck->setObjectName(QStringLiteral("useProxyCheckbox"));
+    useProxyCheck->setToolTip(
+        QStringLiteral("Route requests through a public egress from free-proxy-list.net "
+                       "instead of connecting directly."));
 
     QHBoxLayout *langRow = new QHBoxLayout();
     langRow->addWidget(fromBox);
     langRow->addWidget(toBox);
+    langRow->addWidget(useProxyCheck);
     langRow->addStretch();          // the language boxes hug the left
 
     errorLine = new QLabel(this);
@@ -204,12 +365,13 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
 
     QVBoxLayout *layout = new QVBoxLayout(this);
     layout->addWidget(content);
-    layout->addLayout(inputRow);
+    layout->addLayout(inputRow);   // the source reading rides inside this row, under the input
     layout->addLayout(langRow);
-    layout->addLayout(outputRow);
+    layout->addLayout(outputRow);   // the target reading rides inside this row, under the output
     layout->addWidget(errorLine);   // beneath the output (hidden unless there is a failure)
 
     nam = new QNetworkAccessManager(this);   // parented: in-flight requests die with the page
+    proxyNam = new QNetworkAccessManager(this);   // proxy posts only; a different egress may apply
     QObject::connect(debounceTimer, &QTimer::timeout, this, [this]() { doTranslate(); });
 
     // The combos are the truth: whatever set them (a user, or detection below),
@@ -228,6 +390,8 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
             debounceTimer->stop();
             resetForNewRequest();
             output->setPlainText(QString());
+            srcReading->hide();
+            dstReading->hide();
             errorLine->hide();
             return;
         }
@@ -280,16 +444,8 @@ void GoogleTranslatePage::doTranslate()
     const QString text = input->toPlainText().trimmed();
     if (text.isEmpty())
         return;   // nothing typed yet: no request
-
-    // The exact request the @vitalets/google-translate-api v9 library sends: one
-    // POST to the endpoint translate.google.com serves, with no page fetch and no
-    // token in front. client=at marks us as a website client; dt=t asks for the
-    // sentences split out, dt=rm carries transliteration data along, dj=1 gets
-    // plain JSON back instead of deep nested arrays.
-    QUrl url(QStringLiteral("https://translate.google.com/translate_a/single?client=at&dt=t&dt=rm&dj=1"));
-    QNetworkRequest request(url);
-    request.setHeader(QNetworkRequest::ContentTypeHeader,
-                       "application/x-www-form-urlencoded;charset=utf-8");
+    if (sendOutstanding)
+        return;   // one request covers this same text already - the debounce keeps it current
 
     // The three form fields the endpoint takes.
     QUrlQuery body;
@@ -297,53 +453,142 @@ void GoogleTranslatePage::doTranslate()
     body.addQueryItem("sl", fromBox->currentData().toString());
     body.addQueryItem("tl", toBox->currentData().toString());
     body.addQueryItem("q", text);
+    const QByteArray form = body.toString(QUrl::FullyEncoded).toUtf8();
+    sendOutstanding = true;   // held through the proxy wait below: one request per text
 
-    QNetworkReply *reply = nam->post(request, body.toString(QUrl::FullyEncoded).toUtf8());
+    // Direct is the default. Only when proxy mode is opted into does the request
+    // wait for a mined egress - up to a minute, nesting an event loop (input is
+    // briefly blocked while the miner finds one); the guard above keeps the
+    // debounce from driving a second request into that wait.
+    QString egress;
+    if (useProxyCheck->isChecked()) {
+        QEventLoop waitLoop;
+        QTimer tick;
+        tick.setParent(&waitLoop);   // dies with the wait
+        QObject::connect(&tick, &QTimer::timeout, &waitLoop, [&]() {
+            egress = EgressMiner::instance().takeOne();
+            if (!egress.isEmpty())
+                waitLoop.quit();
+        });
+        QTimer::singleShot(60000, &waitLoop, &QEventLoop::quit);
+        tick.start(500);
+        waitLoop.exec();
+        tick.stop();
+
+        if (egress.isEmpty()) {
+            sendOutstanding = false;
+            output->setPlainText(QString());
+            srcReading->hide();
+            dstReading->hide();
+            errorLine->setText("No usable proxy egress available - try again in a moment.");
+            errorLine->show();
+            return;
+        }
+    }
+
+    sendTranslation(useProxyCheck->isChecked() ? proxyNam : nam, form, egress, autoDetecting);
+    sendOutstanding = false;   // posted: the request now runs on its own, answer on finished
+}
+
+void GoogleTranslatePage::sendTranslation(QNetworkAccessManager *mgr, const QByteArray &form,
+                                          const QString &egress, bool autoDetecting)
+{
+    // The exact request the @vitalets/google-translate-api v9 library sends: one
+    // POST to the endpoint translate.google.com serves, with no page fetch and no
+    // token in front. client=at marks us as a website client; dt=t asks for the
+    // sentences split out, dt=rm carries transliteration data along, dj=1 gets
+    // plain JSON back instead of deep nested arrays.
+    const QUrl endpoint{QLatin1String(kSingleEndpoint)};
+    QNetworkRequest request(endpoint);
+    request.setHeader(QNetworkRequest::ContentTypeHeader,
+                      "application/x-www-form-urlencoded;charset=utf-8");
+    const bool viaProxy = !egress.isEmpty();
+    if (viaProxy) {
+        // The manager's proxy is snapshotted by each request at start, so setting
+        // it right before posting on this manager (proxy posts only) targets
+        // exactly this request - in-flight ones keep their own egress.
+        const int sep = egress.lastIndexOf(QLatin1Char(':'));
+        QNetworkProxy proxy;
+        proxy.setType(QNetworkProxy::HttpProxy);
+        proxy.setHostName(egress.left(sep));
+        proxy.setPort(egress.mid(sep + 1).toUShort());
+        mgr->setProxy(proxy);
+    }
+
+    QNetworkReply *reply = mgr->post(request, form);
+    if (viaProxy)
+        // A dead tunnel would otherwise hold the reply open indefinitely; cut it.
+        QTimer::singleShot(25000, reply, [reply]() { reply->abort(); });
+
     // The answer arrives on finished; the page's lifetime owns it - if the user
     // goes Home mid-request, this object disconnects with the page and the
     // network manager cleans the request up.
-    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, autoDetecting]() {
+    QObject::connect(reply, &QNetworkReply::finished, this,
+                     [this, reply, form, egress, autoDetecting, viaProxy]() {
         reply->deleteLater();
 
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (reply->error() != QNetworkReply::NoError) {
+        // A free egress can break the HTTP stream in ways Qt reports as a protocol
+        // error even when it is a 200 with a body that did arrive - so whenever a
+        // 200 came back, parse what is there before judging the request failed.
+        QJsonDocument doc;
+        QString result, srcReadingText, dstReadingText;
+        if (status == 200) {
+            // The answer is JSON: {"sentences":[{"trans":...,"orig":...}, ...], ...}.
+            // Take each sentence's "trans" string and join them into the result.
+            QJsonParseError parseError;
+            doc = QJsonDocument::fromJson(reply->readAll(), &parseError);
+            if (parseError.error == QJsonParseError::NoError && doc.isObject()) {
+                // "src_translit" is the source reading, "translit" the target reading
+                // of the same sentence - present only when the endpoint has them for
+                // this text and language pair.
+                const QJsonArray sentences = doc.object().value("sentences").toArray();
+                for (const QJsonValue &value : sentences) {
+                    const QJsonObject sentence = value.toObject();
+                    if (sentence.contains("trans"))
+                        result += sentence.value("trans").toString();
+                    if (sentence.contains("src_translit"))
+                        srcReadingText += sentence.value("src_translit").toString();
+                    if (sentence.contains("translit"))
+                        dstReadingText += sentence.value("translit").toString();
+                }
+            }
+        }
+
+        if (result.isEmpty()) {
+            if (status == 200) {
+                // The endpoint answered, just without a usable translation.
+                output->setPlainText(QString());
+                srcReading->hide();
+                dstReading->hide();
+                errorLine->setText("No translation returned.");
+                errorLine->show();
+                return;
+            }
+            if (viaProxy) {
+                // The egress died or throttled the request: it is consumed, never
+                // returned again - give the same text one direct try instead.
+                sendTranslation(nam, form, QString(), autoDetecting);
+                return;
+            }
             // 429 is the endpoint's rate limit: say so plainly instead of
             // presenting it as a local failure.
             const QString message = (status == 429)
                 ? QStringLiteral("Rate limited by translate.google.com - wait a moment and try again.")
                 : QStringLiteral("Translation failed: ") + reply->errorString();
             output->setPlainText(QString());
+            srcReading->hide();
+            dstReading->hide();
             errorLine->setText(message);
             errorLine->show();
             return;
         }
 
-        // The answer is JSON: {"sentences":[{"trans":...,"orig":...}, ...], ...}.
-        // Take each sentence's "trans" string and join them into the result.
-        QJsonParseError parseError;
-        const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll(), &parseError);
-        if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
-            output->setPlainText(QString());
-            errorLine->setText("No translation returned.");
-            errorLine->show();
-            return;
-        }
-
-        QString result;
-        const QJsonArray sentences = doc.object().value("sentences").toArray();
-        for (const QJsonValue &value : sentences) {
-            const QJsonObject sentence = value.toObject();
-            if (sentence.contains("trans"))
-                result += sentence.value("trans").toString();
-        }
-        if (result.isEmpty()) {
-            output->setPlainText(QString());
-            errorLine->setText("No translation returned.");
-            errorLine->show();
-            return;
-        }
-
         output->setPlainText(result);
+        srcReading->setText(srcReadingText);
+        srcReading->setVisible(!srcReadingText.isEmpty());
+        dstReading->setText(dstReadingText);
+        dstReading->setVisible(!dstReadingText.isEmpty());
         errorLine->hide();   // a stale failure line from before would mislead
 
         if (autoDetecting) {
