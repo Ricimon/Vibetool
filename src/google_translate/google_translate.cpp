@@ -67,20 +67,6 @@ static int indexForCode(const QComboBox *box, const QString &code)
     return -1;
 }
 
-// Which quick pick the detected language belongs to - or none.
-static const char *quickSelectCode(const QString &sl)
-{
-    if (sl == "en")
-        return "en";
-    if (sl == "ja")
-        return "ja";
-    if (sl == "zh-TW")
-        return "zh-TW";
-    if (sl == "zh" || sl == "zh-CN")
-        return "zh-CN";   // a plain zh reading counts as Simplified
-    return nullptr;
-}
-
 // The label for a language code; outside the list the code itself is shown.
 static QString languageLabel(const QString &code)
 {
@@ -94,8 +80,7 @@ static QString languageLabel(const QString &code)
 GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     : QWidget(parent), nam(nullptr), fromBox(nullptr), toBox(nullptr),
       input(nullptr), debounceTimer(nullptr), output(nullptr), errorLine(nullptr),
-      srcRadios{}, dstRadios{}, srcAutoRadio(nullptr), autoLanded(false),
-      programmaticChange(false)
+      srcRadios{}, dstRadios{}, srcAutoRadio(nullptr), programmaticChange(false)
 {
     QLabel *content = new QLabel("Google Translate", this);
     content->setAlignment(Qt::AlignCenter);
@@ -233,19 +218,19 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     // the radio buttons mirror what is picked. A change we started ourselves
     // skips the "user moved it" part.
     connect(fromBox, &QComboBox::currentIndexChanged, this, [this](int) {
-        if (!programmaticChange)
-            autoLanded = false;
         syncRadios();
     });
     connect(toBox, &QComboBox::currentIndexChanged, this, [this](int) { syncRadios(); });
 
     // The input translates itself: any change restarts the one-second countdown;
-    // a cleared input cancels it and starts fresh - plain "Auto detect", nothing
-    // detection picked.
+    // a cleared input cancels it, clears the answer and failure line, and starts
+    // fresh - plain "Auto detect".
     connect(input, &QTextEdit::textChanged, this, [this]() {
         if (input->toPlainText().isEmpty()) {
             debounceTimer->stop();
             resetForNewRequest();
+            output->setPlainText(QString());
+            errorLine->hide();
             return;
         }
         debounceTimer->start();
@@ -256,7 +241,6 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
 
 void GoogleTranslatePage::quickPick(QComboBox *box, const char *code)
 {
-    autoLanded = false;   // from here on the choice is the user's, not detection's
     programmaticChange = true;
     box->setCurrentIndex(indexForCode(box, QString::fromLatin1(code)));
     programmaticChange = false;
@@ -275,34 +259,20 @@ void GoogleTranslatePage::syncRadios()
     srcAutoRadio->setChecked(srcCode == "auto");   // the auto entry is source-side only
 }
 
-// The endpoint reports what it worked out of an auto-detect request. Keep that
-// on the auto entry - "Auto detect - Japanese" - and, when it is one of the
-// quick picks, land the box on it.
+// The endpoint reports what it worked out of an auto-detect request. It only
+// labels the auto entry - "Auto detect - Japanese" - and leaves the box on
+// auto-detect.
 void GoogleTranslatePage::noteDetected(const QString &sl)
 {
     if (sl.isEmpty())
         return;
-    programmaticChange = true;
     fromBox->setItemText(0, QStringLiteral("Auto detect - ") + languageLabel(sl));
-    const char *code = quickSelectCode(sl);
-    if (code && fromBox->currentIndex() == 0) {   // still on auto: land on the pick
-        autoLanded = true;
-        fromBox->setCurrentIndex(indexForCode(fromBox, QString::fromLatin1(code)));
-    }
-    programmaticChange = false;
 }
 
-// A new request - or a cleared input - starts from plain "Auto detect"; a
-// detection pick is undone, but a language the user picked stays put.
+// A new request - or a cleared input - starts from plain "Auto detect".
 void GoogleTranslatePage::resetForNewRequest()
 {
-    programmaticChange = true;
     fromBox->setItemText(0, QStringLiteral("Auto detect"));
-    if (autoLanded) {
-        autoLanded = false;
-        fromBox->setCurrentIndex(0);
-    }
-    programmaticChange = false;
 }
 
 void GoogleTranslatePage::doTranslate()
