@@ -363,16 +363,54 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     errorLine->setWordWrap(true);
     errorLine->hide();              // a failure line appears only when something failed
 
+    // Proxy-path status, at the bottom of the page and visible only while proxy
+    // mode is on: what the egress path is doing right now, or how the last
+    // attempt went. The retry button belongs to exactly one state - no usable
+    // egress came through - where clicking it starts the flow over.
+    proxyStatus = new QLabel(this);
+    proxyStatus->setObjectName(QStringLiteral("proxyStatus"));
+    proxyStatus->hide();
+    retryButton = new QPushButton("Retry", this);
+    retryButton->setObjectName(QStringLiteral("retryProxyButton"));
+    retryButton->hide();
+    QHBoxLayout *statusRow = new QHBoxLayout();
+    statusRow->addWidget(proxyStatus);
+    statusRow->addWidget(retryButton);
+    statusRow->addStretch();
+
     QVBoxLayout *layout = new QVBoxLayout(this);
     layout->addWidget(content);
     layout->addLayout(inputRow);   // the source reading rides inside this row, under the input
     layout->addLayout(langRow);
     layout->addLayout(outputRow);   // the target reading rides inside this row, under the output
     layout->addWidget(errorLine);   // beneath the output (hidden unless there is a failure)
+    layout->addLayout(statusRow);   // bottom line: proxy state while proxy mode is on
 
     nam = new QNetworkAccessManager(this);   // parented: in-flight requests die with the page
     proxyNam = new QNetworkAccessManager(this);   // proxy posts only; a different egress may apply
     QObject::connect(debounceTimer, &QTimer::timeout, this, [this]() { doTranslate(); });
+
+    // Checking the box: if the input holds something whose own translation is not
+    // on display yet (stale or nothing), send it out now - through proxy, since
+    // that is what was just opted into. A request that is still settling gets a
+    // retry here only if it does not land; unchecking hides the bottom line.
+    QObject::connect(useProxyCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (!on) {
+            pendingProxySend = false;
+            proxyStatus->clear();
+            proxyStatus->hide();
+            retryButton->hide();
+            return;
+        }
+        const QString text = input->toPlainText().trimmed();
+        if (text.isEmpty() || text == lastTranslatedText)
+            return;   // nothing to send, or the visible translation is already that one
+        if (sendOutstanding)
+            pendingProxySend = true;   // let it settle; this handler re-fires if it fails
+        else
+            doTranslate();
+    });
+    QObject::connect(retryButton, &QPushButton::clicked, this, [this]() { doTranslate(); });
 
     // The combos are the truth: whatever set them (a user, or detection below),
     // the radio buttons mirror what is picked. A change we started ourselves
@@ -393,6 +431,10 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
             srcReading->hide();
             dstReading->hide();
             errorLine->hide();
+            proxyStatus->clear();
+            proxyStatus->hide();
+            retryButton->hide();
+            lastTranslatedText.clear();
             return;
         }
         debounceTimer->start();
@@ -462,36 +504,80 @@ void GoogleTranslatePage::doTranslate()
     // debounce from driving a second request into that wait.
     QString egress;
     if (useProxyCheck->isChecked()) {
-        QEventLoop waitLoop;
-        QTimer tick;
-        tick.setParent(&waitLoop);   // dies with the wait
-        QObject::connect(&tick, &QTimer::timeout, &waitLoop, [&]() {
-            egress = EgressMiner::instance().takeOne();
-            if (!egress.isEmpty())
-                waitLoop.quit();
-        });
-        QTimer::singleShot(60000, &waitLoop, &QEventLoop::quit);
-        tick.start(500);
-        waitLoop.exec();
-        tick.stop();
+        egress = EgressMiner::instance().takeOne();   // a warm queue may already hold one
+        if (egress.isEmpty()) {
+            noteSearching();      // bottom line: the search is on, no egress in hand yet
+            QEventLoop waitLoop;
+            QTimer tick;
+            tick.setParent(&waitLoop);   // dies with the wait
+            QObject::connect(&tick, &QTimer::timeout, &waitLoop, [&]() {
+                egress = EgressMiner::instance().takeOne();
+                if (!egress.isEmpty())
+                    waitLoop.quit();
+            });
+            QTimer::singleShot(60000, &waitLoop, &QEventLoop::quit);
+            tick.start(500);
+            waitLoop.exec();
+            tick.stop();
+        }
 
         if (egress.isEmpty()) {
             sendOutstanding = false;
+            pendingProxySend = false;   // this attempt is over; retry is the button's job now
             output->setPlainText(QString());
             srcReading->hide();
             dstReading->hide();
-            errorLine->setText("No usable proxy egress available - try again in a moment.");
-            errorLine->show();
+            lastTranslatedText.clear();
+            noteNoFunctionalProxy();   // bottom line takes it from here, with the Retry button
             return;
         }
     }
 
-    sendTranslation(useProxyCheck->isChecked() ? proxyNam : nam, form, egress, autoDetecting);
+    if (!egress.isEmpty())
+        noteTryingEgress(egress);   // bottom line: this egress is being used right now
+    sendTranslation(useProxyCheck->isChecked() ? proxyNam : nam, form, egress, text, autoDetecting);
     sendOutstanding = false;   // posted: the request now runs on its own, answer on finished
 }
 
+void GoogleTranslatePage::noteSearching()
+{
+    if (!useProxyCheck->isChecked())
+        return;
+    proxyStatus->setText("Searching for proxy...");
+    proxyStatus->show();
+    retryButton->hide();
+}
+
+void GoogleTranslatePage::noteTryingEgress(const QString &egress)
+{
+    if (!useProxyCheck->isChecked())
+        return;
+    proxyStatus->setText("Trying " + egress + "...");
+    proxyStatus->show();
+    retryButton->hide();
+}
+
+void GoogleTranslatePage::noteUsedEgress(const QString &egress)
+{
+    if (!useProxyCheck->isChecked())
+        return;
+    proxyStatus->setText("Used proxy " + egress);
+    proxyStatus->show();
+    retryButton->hide();
+}
+
+void GoogleTranslatePage::noteNoFunctionalProxy()
+{
+    if (!useProxyCheck->isChecked())
+        return;
+    proxyStatus->setText("No proxies functional");
+    proxyStatus->show();
+    retryButton->show();
+}
+
 void GoogleTranslatePage::sendTranslation(QNetworkAccessManager *mgr, const QByteArray &form,
-                                          const QString &egress, bool autoDetecting)
+                                          const QString &egress, const QString &sentText,
+                                          bool autoDetecting)
 {
     // The exact request the @vitalets/google-translate-api v9 library sends: one
     // POST to the endpoint translate.google.com serves, with no page fetch and no
@@ -524,7 +610,7 @@ void GoogleTranslatePage::sendTranslation(QNetworkAccessManager *mgr, const QByt
     // goes Home mid-request, this object disconnects with the page and the
     // network manager cleans the request up.
     QObject::connect(reply, &QNetworkReply::finished, this,
-                     [this, reply, form, egress, autoDetecting, viaProxy]() {
+                     [this, reply, form, egress, sentText, autoDetecting, viaProxy]() {
         reply->deleteLater();
 
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -556,8 +642,11 @@ void GoogleTranslatePage::sendTranslation(QNetworkAccessManager *mgr, const QByt
         }
 
         if (result.isEmpty()) {
+            lastTranslatedText.clear();
             if (status == 200) {
                 // The endpoint answered, just without a usable translation.
+                if (viaProxy)
+                    noteNoFunctionalProxy();   // it delivered something unparseable: not functional
                 output->setPlainText(QString());
                 srcReading->hide();
                 dstReading->hide();
@@ -568,7 +657,8 @@ void GoogleTranslatePage::sendTranslation(QNetworkAccessManager *mgr, const QByt
             if (viaProxy) {
                 // The egress died or throttled the request: it is consumed, never
                 // returned again - give the same text one direct try instead.
-                sendTranslation(nam, form, QString(), autoDetecting);
+                noteNoFunctionalProxy();
+                sendTranslation(nam, form, QString(), sentText, autoDetecting);
                 return;
             }
             // 429 is the endpoint's rate limit: say so plainly instead of
@@ -581,9 +671,19 @@ void GoogleTranslatePage::sendTranslation(QNetworkAccessManager *mgr, const QByt
             dstReading->hide();
             errorLine->setText(message);
             errorLine->show();
+            // The proxy was opted into while this direct request was still settling:
+            // it did not land, so send the same text out through proxy now.
+            if (pendingProxySend) {
+                pendingProxySend = false;
+                doTranslate();
+            }
             return;
         }
 
+        lastTranslatedText = sentText;
+        pendingProxySend = false;   // whatever prompted it: the text is translated now
+        if (viaProxy)
+            noteUsedEgress(egress);
         output->setPlainText(result);
         srcReading->setText(srcReadingText);
         srcReading->setVisible(!srcReadingText.isEmpty());

@@ -7,6 +7,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QPushButton;
 class QLabel;
 class QTimer;
 class QRadioButton;
@@ -33,11 +34,16 @@ public:
 private:
     void doTranslate();   // fire the request for the current text; the answer arrives on finished
     void sendTranslation(QNetworkAccessManager *mgr, const QByteArray &form,
-                         const QString &egress, bool autoDetecting);   // one POST; egress empty = direct
+                         const QString &egress, const QString &sentText, bool autoDetecting);
+                                                          // one POST; egress empty = direct
+    void noteSearching();   // bottom line: egress wanted, none in hand yet
     void quickPick(QComboBox *box, const char *code);   // a radio was clicked: use that language
     void syncRadios();    // mirror both combos onto the quick-pick radio buttons
     void noteDetected(const QString &sl);   // label the auto entry with what the server worked out
     void resetForNewRequest();   // plain "Auto detect" again
+    void noteTryingEgress(const QString &egress);   // bottom line: this egress is being used right now
+    void noteUsedEgress(const QString &egress);   // bottom line: the last answer came through this one
+    void noteNoFunctionalProxy();   // bottom line: no usable egress (+ the retry button)
 
     QNetworkAccessManager *nam;     // parented here: in-flight requests die with the page
     QNetworkAccessManager *proxyNam;   // proxy-mode posts only; its egress changes per request
@@ -50,7 +56,11 @@ private:
     QLabel *srcReading;             // source reading under the input, hidden unless sent by the endpoint
     QLabel *dstReading;             // target reading under the output, hidden unless sent by the endpoint
     QLabel *errorLine;              // red line beneath the output, hidden unless something failed
+    QLabel *proxyStatus;            // bottom line while proxy mode is on: what the egress path is doing
+    QPushButton *retryButton;       // right of that line; only when no usable egress came through
     bool sendOutstanding;           // guard: at most one request in flight (proxy waits nest a loop)
+    QString lastTranslatedText;     // what the visible translation was made from ("" = nothing shows)
+    bool pendingProxySend;          // proxy was opted into while a request is still settling
 
     QRadioButton *srcRadios[4];     // quick picks right of the input, one per QuickLang
     QRadioButton *dstRadios[4];     // quick picks right of the output
