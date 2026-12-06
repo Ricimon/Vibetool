@@ -152,8 +152,6 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     QButtonGroup *dstPicks = new QButtonGroup(this);
     dstPicks->setExclusive(false);
     QVBoxLayout *srcColumn = new QVBoxLayout();
-    auto margins = srcColumn->contentsMargins();
-    margins.setTop(0);
     srcColumn->addWidget(clearBtn);   // first in the column: above the source picks
     srcColumn->addStretch();
     QVBoxLayout *dstColumn = new QVBoxLayout();
