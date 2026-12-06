@@ -141,8 +141,8 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     // and styles into the field - the translation request carries plain text anyway.
     input->setAcceptRichText(false);
 
-    // The clear button sits at the top-right of the page, above the language
-    // picks; clicking it empties the field - which also cancels a pending send.
+    // The clear button stands right of the input, its top flush with the box's
+    // top; clicking it empties the field - which also cancels a pending send.
     QPushButton *clearBtn = new QPushButton("Clear", this);
     clearBtn->setObjectName(QStringLiteral("clearButton"));
     connect(clearBtn, &QPushButton::clicked, this, [this]() { input->clear(); });
@@ -196,6 +196,7 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
 
     QHBoxLayout *inputRow = new QHBoxLayout();
     inputRow->addWidget(input);
+    inputRow->addWidget(clearBtn, 0, Qt::AlignTop);   // top flush with the box, snug right of it
     inputRow->addLayout(srcColumn);
 
     QHBoxLayout *outputRow = new QHBoxLayout();
@@ -212,12 +213,7 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     errorLine->setWordWrap(true);
     errorLine->hide();              // a failure line appears only when something failed
 
-    QHBoxLayout *clearRow = new QHBoxLayout();
-    clearRow->addStretch();
-    clearRow->addWidget(clearBtn);
-
     QVBoxLayout *layout = new QVBoxLayout(this);
-    layout->addLayout(clearRow);
     layout->addWidget(content);
     layout->addLayout(inputRow);
     layout->addLayout(langRow);
