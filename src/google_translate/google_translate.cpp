@@ -13,7 +13,6 @@
 #include <QNetworkRequest>
 #include <QPushButton>
 #include <QRadioButton>
-#include <QResizeEvent>
 #include <QTextEdit>
 #include <QTimer>
 #include <QUrlQuery>
@@ -91,23 +90,6 @@ static QString languageLabel(const QString &code)
     return code;
 }
 
-// The input box with its clear button parked at the top-right corner. The button
-// floats above the text box, so its position is re-parked on every resize.
-class InputArea : public QWidget
-{
-public:
-    explicit InputArea(QWidget *parent) : QWidget(parent) {}
-
-    QPushButton *clearBtn = nullptr;   // parked by resizeEvent
-
-protected:
-    void resizeEvent(QResizeEvent *event) override
-    {
-        QWidget::resizeEvent(event);
-        if (clearBtn)
-            clearBtn->move(width() - clearBtn->sizeHint().width() - 4, 4);
-    }
-};
 
 GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     : QWidget(parent), nam(nullptr), fromBox(nullptr), toBox(nullptr),
@@ -159,18 +141,10 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     // and styles into the field - the translation request carries plain text anyway.
     input->setAcceptRichText(false);
 
-    // The clear button parks at the top-right corner of the input box, floating
-    // above it; clicking it empties the field - which also cancels a pending send.
-    InputArea *inputArea = new InputArea(this);
-    {
-        QVBoxLayout *areaLayout = new QVBoxLayout(inputArea);
-        areaLayout->setContentsMargins(0, 0, 0, 0);
-        areaLayout->addWidget(input);
-    }
-    QPushButton *clearBtn = new QPushButton("Clear", inputArea);
+    // The clear button sits at the top-right of the page, above the language
+    // picks; clicking it empties the field - which also cancels a pending send.
+    QPushButton *clearBtn = new QPushButton("Clear", this);
     clearBtn->setObjectName(QStringLiteral("clearButton"));
-    clearBtn->resize(clearBtn->sizeHint());   // natural size, before it is parked
-    inputArea->clearBtn = clearBtn;
     connect(clearBtn, &QPushButton::clicked, this, [this]() { input->clear(); });
 
     // The answer goes here; read-only because the page is the one that writes it.
@@ -221,7 +195,7 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     }
 
     QHBoxLayout *inputRow = new QHBoxLayout();
-    inputRow->addWidget(inputArea);
+    inputRow->addWidget(input);
     inputRow->addLayout(srcColumn);
 
     QHBoxLayout *outputRow = new QHBoxLayout();
@@ -238,7 +212,12 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     errorLine->setWordWrap(true);
     errorLine->hide();              // a failure line appears only when something failed
 
+    QHBoxLayout *clearRow = new QHBoxLayout();
+    clearRow->addStretch();
+    clearRow->addWidget(clearBtn);
+
     QVBoxLayout *layout = new QVBoxLayout(this);
+    layout->addLayout(clearRow);
     layout->addWidget(content);
     layout->addLayout(inputRow);
     layout->addLayout(langRow);
