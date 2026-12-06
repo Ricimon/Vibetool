@@ -141,8 +141,9 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     // and styles into the field - the translation request carries plain text anyway.
     input->setAcceptRichText(false);
 
-    // The clear button stands right of the input, its top flush with the box's
-    // top; clicking it empties the field - which also cancels a pending send.
+    // The clear button leads the column right of the input: top flush with the
+    // field, the source picks stacked beneath it; clicking it empties the field -
+    // which also cancels a pending send.
     QPushButton *clearBtn = new QPushButton("Clear", this);
     clearBtn->setObjectName(QStringLiteral("clearButton"));
     connect(clearBtn, &QPushButton::clicked, this, [this]() { input->clear(); });
@@ -166,6 +167,7 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     QButtonGroup *dstPicks = new QButtonGroup(this);
     dstPicks->setExclusive(false);
     QVBoxLayout *srcColumn = new QVBoxLayout();
+    srcColumn->addWidget(clearBtn);   // first in the column: above the source picks
     QVBoxLayout *dstColumn = new QVBoxLayout();
 
     // The auto-detect pick leads the source column; it mirrors index 0 of the box.
@@ -194,9 +196,10 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
         connect(dst, &QRadioButton::clicked, this, [this, code]() { quickPick(toBox, code); });
     }
 
+    srcColumn->addStretch();   // fill to full height: the column tops out with the field
+
     QHBoxLayout *inputRow = new QHBoxLayout();
     inputRow->addWidget(input);
-    inputRow->addWidget(clearBtn, 0, Qt::AlignTop);   // top flush with the box, snug right of it
     inputRow->addLayout(srcColumn);
 
     QHBoxLayout *outputRow = new QHBoxLayout();
