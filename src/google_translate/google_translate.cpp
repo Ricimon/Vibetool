@@ -167,13 +167,17 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     QButtonGroup *dstPicks = new QButtonGroup(this);
     dstPicks->setExclusive(false);
     QVBoxLayout *srcColumn = new QVBoxLayout();
+    auto margins = srcColumn->contentsMargins();
+    margins.setTop(0);
     srcColumn->addWidget(clearBtn);   // first in the column: above the source picks
+    srcColumn->addStretch();
     QVBoxLayout *dstColumn = new QVBoxLayout();
 
     // The auto-detect pick leads the source column; it mirrors index 0 of the box.
     srcAutoRadio = new QRadioButton("Auto detect", this);
     srcAutoRadio->setObjectName(QStringLiteral("srcAutoDetect"));
     srcColumn->addWidget(srcAutoRadio);
+    srcColumn->addStretch();
     srcPicks->addButton(srcAutoRadio);
     connect(srcAutoRadio, &QRadioButton::clicked, this, [this]() { quickPick(fromBox, "auto"); });
 
@@ -184,6 +188,7 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
         QRadioButton *src = new QRadioButton(QString::fromLatin1(lang.label), this);
         src->setObjectName(radioName("src", lang.label));
         srcColumn->addWidget(src);
+        srcColumn->addStretch();
         srcPicks->addButton(src);
         srcRadios[i] = src;
         connect(src, &QRadioButton::clicked, this, [this, code]() { quickPick(fromBox, code); });
@@ -195,8 +200,6 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
         dstRadios[i] = dst;
         connect(dst, &QRadioButton::clicked, this, [this, code]() { quickPick(toBox, code); });
     }
-
-    srcColumn->addStretch();   // fill to full height: the column tops out with the field
 
     QHBoxLayout *inputRow = new QHBoxLayout();
     inputRow->addWidget(input);
