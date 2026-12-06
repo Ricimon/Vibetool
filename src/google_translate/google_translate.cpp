@@ -8,9 +8,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QElapsedTimer>
 #include <QFontMetrics>
 #include <QLabel>
-#include <QMutex>
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
 #include <QNetworkReply>
@@ -18,7 +18,6 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QRegularExpression>
-#include <QThread>
 #include <QTextEdit>
 #include <QTimer>
 #include <QUrlQuery>
@@ -60,122 +59,69 @@ const QuickLang quickLangs[] = {
 static const char *const kSingleEndpoint =
     "https://translate.google.com/translate_a/single?client=at&dt=t&dt=rm&dj=1";
 
-// Public egresses for proxy mode. A background thread polls free-proxy-list.net's
-// Google-verified list and liveness-tests fresh candidates (one tiny request
-// each) until a handful of usable IPs are queued; page requests then borrow one
-// at a time, and an egress that fails in the field simply never comes back.
-// It runs for the whole process: proxy mode can be needed on any visit to the
-// page, and the loop costs nothing but one small request per pass.
-class EgressMiner : public QThread
+// Public egresses for proxy mode, fetched on demand instead of mined in the
+// background: a translation request refreshes the list itself when there is
+// none yet, the last fetch is fully used up, or it is more than 60 seconds
+// old. The state outlives any single page so entries and age survive Home
+// round trips; only the main thread ever touches it.
+struct EgressPool
 {
-public:
-    static EgressMiner &instance()
+    QStringList remaining;    // the last fetched list's still-unused entries, in order
+    QElapsedTimer sinceFetch; // ages the last fetch
+    bool haveList = false;
+
+    bool needsRefresh() const
     {
-        // Deliberately never destroyed: the thread outlives every page, and a
-        // running QThread must not be destructed - the process reaps it at exit.
-        static EgressMiner *const miner = new EgressMiner();
-        return *miner;
+        return !haveList || remaining.isEmpty() || sinceFetch.elapsed() > 60000;
     }
 
-    // Take one live egress, or the empty string if none is queued yet.
-    QString takeOne()
+    QString takeNext()
     {
-        QMutexLocker lock(&mutex);
-        if (queue.isEmpty())
+        if (remaining.isEmpty())
             return {};
-        return queue.takeFirst();
+        return remaining.takeFirst();
     }
 
-protected:
-    void run() override
+    void adopt(const QStringList &egresses)
     {
-        QNetworkAccessManager nam;   // thread-local: this thread owns that manager's events
-
-        auto fetch = [&](const QByteArray &form, const QString &egress) -> QByteArray {
-            QNetworkRequest request(egress.isEmpty()
-                ? QUrl(QStringLiteral("https://free-proxy-list.net/google-proxy.html"))
-                : QUrl(QLatin1String(kSingleEndpoint)));
-            if (!form.isEmpty())
-                // Same content type the real request sends: the endpoint distinguishes.
-                request.setHeader(QNetworkRequest::ContentTypeHeader,
-                                  "application/x-www-form-urlencoded;charset=utf-8");
-            // The manager's proxy is snapshotted by each request at start, so it
-            // may change between posts - the list fetch goes direct.
-            if (egress.isEmpty()) {
-                nam.setProxy(QNetworkProxy());   // NoProxy: never borrow a tunnel for the list
-            } else {
-                const int sep = egress.lastIndexOf(QLatin1Char(':'));
-                QNetworkProxy proxy;
-                proxy.setType(QNetworkProxy::HttpProxy);
-                proxy.setHostName(egress.left(sep));
-                proxy.setPort(egress.mid(sep + 1).toUShort());
-                nam.setProxy(proxy);
-            }
-            QEventLoop loop;
-            // Free proxies answer within seconds or not at all: 10s is the cut-off.
-            QTimer::singleShot(egress.isEmpty() ? 15000 : 10000, &loop, &QEventLoop::quit);
-            QNetworkReply *reply = form.isEmpty() ? nam.get(request) : nam.post(request, form);
-            QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-            loop.exec();
-            const QByteArray data = reply->readAll();
-            reply->deleteLater();
-            return data;
-        };
-
-        auto waitMs = [](int ms) {
-            QEventLoop loop;
-            QTimer::singleShot(ms, &loop, &QEventLoop::quit);
-            loop.exec();
-        };
-
-        static const QRegularExpression candidate(
-            QStringLiteral("hd-ip'>([0-9]{1,3}(?:\\.[0-9]{1,3}){3}:[0-9]+)"));
-
-        while (true) {
-            const QByteArray listHtml = fetch({}, {});
-            QSet<QString> fresh;
-            for (auto it = candidate.globalMatch(QString::fromUtf8(listHtml)); it.hasNext(); )
-                fresh.insert(it.next().captured(1));
-
-            int testedThisPass = 0;
-            for (const QString &egress : fresh) {
-                if (testedThisPass >= 8)
-                    break;
-                bool already = false;
-                {
-                    QMutexLocker lock(&mutex);
-                    already = tried.contains(egress);
-                    if (!already)
-                        tried.insert(egress);
-                }
-                if (already)
-                    continue;
-                ++testedThisPass;
-
-                // Live means: the endpoint answers this IP with real JSON.
-                const QByteArray answer = fetch(QByteArrayLiteral("sl=ja&tl=en&q=test"), egress);
-                const QJsonDocument doc = QJsonDocument::fromJson(answer);
-                if (doc.isObject() && doc.object().contains(QLatin1String("sentences"))) {
-                    QMutexLocker lock(&mutex);
-                    queue.append(egress);
-                    if (queue.size() >= 5)
-                        break;   // a full buffer: repoll in a moment
-                }
-            }
-            waitMs(45000);   // pace the repolls between list refreshes
-        }
+        remaining = egresses;
+        haveList = !egresses.isEmpty();
+        sinceFetch.start();
     }
-
-private:
-    EgressMiner()
-    {
-        start();
-    }
-
-    QMutex mutex;
-    QStringList queue;    // egresses handed out, in order
-    QSet<QString> tried;  // candidates already liveness-tested this run
 };
+
+EgressPool &egressPool()
+{
+    static EgressPool pool;
+    return pool;
+}
+
+static const QRegularExpression kProxyCandidate(
+    QStringLiteral("hd-ip'>([0-9]{1,3}(?:\\.[0-9]{1,3}){3}:[0-9]+)"));
+
+// Fetch the list now and hand its entries to the pool. Direct connection: the
+// list page is not reachable through the very proxies it lists.
+static bool refreshEgressList()
+{
+    QNetworkAccessManager nam;   // stack-local: this fetch belongs to the request that asked
+    QNetworkRequest request(QUrl(QStringLiteral("https://free-proxy-list.net/google-proxy.html")));
+    QEventLoop loop;
+    QTimer::singleShot(15000, &loop, &QEventLoop::quit);
+    QNetworkReply *reply = nam.get(request);
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    loop.exec();
+    const QByteArray listHtml = reply->readAll();
+    reply->deleteLater();
+
+    QStringList candidates;   // in page order: requests walk the list top to bottom
+    for (auto it = kProxyCandidate.globalMatch(QString::fromUtf8(listHtml)); it.hasNext();) {
+        const QString egress = it.next().captured(1);
+        if (!candidates.contains(egress))
+            candidates.append(egress);
+    }
+    egressPool().adopt(candidates);
+    return !candidates.isEmpty();
+}
 static QString radioName(const char *prefix, const char *label)
 {
     QString name = QLatin1String(prefix);
@@ -498,28 +444,17 @@ void GoogleTranslatePage::doTranslate()
     const QByteArray form = body.toString(QUrl::FullyEncoded).toUtf8();
     sendOutstanding = true;   // held through the proxy wait below: one request per text
 
-    // Direct is the default. Only when proxy mode is opted into does the request
-    // wait for a mined egress - up to a minute, nesting an event loop (input is
-    // briefly blocked while the miner finds one); the guard above keeps the
-    // debounce from driving a second request into that wait.
+    // Direct is the default. In proxy mode the request refreshes the list itself
+    // only when it must: no list yet, the last fetch fully used up, or it more
+    // than 60 seconds old. The fetch nests an event loop briefly - a short one;
+    // the guard above keeps the debounce from driving a second send into it.
     QString egress;
     if (useProxyCheck->isChecked()) {
-        egress = EgressMiner::instance().takeOne();   // a warm queue may already hold one
-        if (egress.isEmpty()) {
-            noteSearching();      // bottom line: the search is on, no egress in hand yet
-            QEventLoop waitLoop;
-            QTimer tick;
-            tick.setParent(&waitLoop);   // dies with the wait
-            QObject::connect(&tick, &QTimer::timeout, &waitLoop, [&]() {
-                egress = EgressMiner::instance().takeOne();
-                if (!egress.isEmpty())
-                    waitLoop.quit();
-            });
-            QTimer::singleShot(60000, &waitLoop, &QEventLoop::quit);
-            tick.start(500);
-            waitLoop.exec();
-            tick.stop();
+        if (egressPool().needsRefresh()) {
+            noteSearching();   // bottom line: the list is being fetched right now
+            refreshEgressList();
         }
+        egress = egressPool().takeNext();
 
         if (egress.isEmpty()) {
             sendOutstanding = false;
@@ -535,7 +470,7 @@ void GoogleTranslatePage::doTranslate()
 
     if (!egress.isEmpty())
         noteTryingEgress(egress);   // bottom line: this egress is being used right now
-    sendTranslation(useProxyCheck->isChecked() ? proxyNam : nam, form, egress, text, autoDetecting);
+    sendTranslation(useProxyCheck->isChecked() ? proxyNam : nam, form, egress, text, autoDetecting, 1);
     sendOutstanding = false;   // posted: the request now runs on its own, answer on finished
 }
 
@@ -577,7 +512,7 @@ void GoogleTranslatePage::noteNoFunctionalProxy()
 
 void GoogleTranslatePage::sendTranslation(QNetworkAccessManager *mgr, const QByteArray &form,
                                           const QString &egress, const QString &sentText,
-                                          bool autoDetecting)
+                                          bool autoDetecting, int refetchesLeft)
 {
     // The exact request the @vitalets/google-translate-api v9 library sends: one
     // POST to the endpoint translate.google.com serves, with no page fetch and no
@@ -610,7 +545,7 @@ void GoogleTranslatePage::sendTranslation(QNetworkAccessManager *mgr, const QByt
     // goes Home mid-request, this object disconnects with the page and the
     // network manager cleans the request up.
     QObject::connect(reply, &QNetworkReply::finished, this,
-                     [this, reply, form, egress, sentText, autoDetecting, viaProxy]() {
+                     [this, reply, form, egress, sentText, autoDetecting, viaProxy, refetchesLeft]() {
         reply->deleteLater();
 
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -643,29 +578,36 @@ void GoogleTranslatePage::sendTranslation(QNetworkAccessManager *mgr, const QByt
 
         if (result.isEmpty()) {
             lastTranslatedText.clear();
-            if (status == 200) {
-                // The endpoint answered, just without a usable translation.
-                if (viaProxy)
-                    noteNoFunctionalProxy();   // it delivered something unparseable: not functional
-                output->setPlainText(QString());
-                srcReading->hide();
-                dstReading->hide();
-                errorLine->setText("No translation returned.");
-                errorLine->show();
-                return;
-            }
             if (viaProxy) {
-                // The egress died or throttled the request: it is consumed, never
-                // returned again - give the same text one direct try instead.
+                // This egress did not deliver a translation, so it is used up now.
+                // Walk the list on for the same text; only when that walks dry
+                // does this request refresh the list once - and only then fall
+                // back to direct at all.
+                QString next = egressPool().takeNext();
+                bool refetched = false;
+                if (next.isEmpty() && refetchesLeft > 0) {
+                    noteSearching();
+                    refetched = refreshEgressList();
+                    if (refetched)
+                        next = egressPool().takeNext();
+                }
+                if (!next.isEmpty()) {
+                    noteTryingEgress(next);
+                    sendTranslation(proxyNam, form, next, sentText, autoDetecting,
+                                    refetched ? refetchesLeft - 1 : refetchesLeft);
+                    return;
+                }
                 noteNoFunctionalProxy();
-                sendTranslation(nam, form, QString(), sentText, autoDetecting);
+                sendTranslation(nam, form, QString(), sentText, autoDetecting, refetchesLeft);
                 return;
             }
             // 429 is the endpoint's rate limit: say so plainly instead of
             // presenting it as a local failure.
             const QString message = (status == 429)
                 ? QStringLiteral("Rate limited by translate.google.com - wait a moment and try again.")
-                : QStringLiteral("Translation failed: ") + reply->errorString();
+                : (status == 200)
+                    ? QStringLiteral("No translation returned.")
+                    : QStringLiteral("Translation failed: ") + reply->errorString();
             output->setPlainText(QString());
             srcReading->hide();
             dstReading->hide();

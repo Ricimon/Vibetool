@@ -22,8 +22,9 @@ class QNetworkAccessManager;
 // the input. When the endpoint also carries readings for a sentence they show
 // under the boxes: source reading under the input, target reading under the
 // output. Requests go out direct by default; the "Use proxy" checkbox right of
-// the target box routes them through a public egress mined from
-// free-proxy-list.net instead.
+// the target box routes them through a public egress from
+// free-proxy-list.net, which a request fetches itself when the last
+// fetched list is missing, used up, or more than 60 seconds old.
 class GoogleTranslatePage : public QWidget
 {
     Q_OBJECT
@@ -34,8 +35,8 @@ public:
 private:
     void doTranslate();   // fire the request for the current text; the answer arrives on finished
     void sendTranslation(QNetworkAccessManager *mgr, const QByteArray &form,
-                         const QString &egress, const QString &sentText, bool autoDetecting);
-                                                          // one POST; egress empty = direct
+                         const QString &egress, const QString &sentText, bool autoDetecting,
+                         int refetchesLeft);   // one POST; egress empty = direct
     void noteSearching();   // bottom line: egress wanted, none in hand yet
     void quickPick(QComboBox *box, const char *code);   // a radio was clicked: use that language
     void syncRadios();    // mirror both combos onto the quick-pick radio buttons
