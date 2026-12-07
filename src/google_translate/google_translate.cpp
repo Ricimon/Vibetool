@@ -3,6 +3,8 @@
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDropEvent>
+#include <QMimeData>
 #include <QEventLoop>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -149,6 +151,27 @@ static QString languageLabel(const QString &code)
     return code;
 }
 
+// The input edit is a QTextEdit that replaces on drop: dropped text clears the field and
+// then takes in the text - a drop never lands inside a half-typed sentence the way the
+// plain-text default would.
+class InputEdit : public QTextEdit
+{
+public:
+    explicit InputEdit(QWidget *parent = nullptr) : QTextEdit(parent) {}
+
+protected:
+    void dropEvent(QDropEvent *event) override
+    {
+        const QMimeData *mime = event->mimeData();
+        if (mime && mime->hasText()) {
+            clear();
+            setPlainText(mime->text());
+            return;   // the replace stands: no default caret insertion after it
+        }
+        QTextEdit::dropEvent(event);
+    }
+};
+
 
 GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     : QWidget(parent)
@@ -191,7 +214,7 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     // the two stay aligned in their row.
     toBox->setMinimumWidth(fromBox->minimumWidth());
 
-    input = new QTextEdit(this);
+    input = new InputEdit(this);
     input->setPlaceholderText("Type something");
     // Plain text only: dropped or pasted formatted text must not bring its colors
     // and styles into the field - the translation request carries plain text anyway.
