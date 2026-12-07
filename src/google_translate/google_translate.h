@@ -70,5 +70,4 @@ private:
     QRadioButton *srcRadios[4] = {};          // quick picks right of the input, one per QuickLang
     QRadioButton *dstRadios[4] = {};          // quick picks right of the output
     QRadioButton *srcAutoRadio = nullptr;     // the "Auto detect" pick, source side only
-    bool programmaticChange = false;          // guard: a combo change we started is not a user pick
 };

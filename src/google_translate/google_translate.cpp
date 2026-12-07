@@ -389,9 +389,7 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
 
 void GoogleTranslatePage::quickPick(QComboBox *box, const char *code)
 {
-    programmaticChange = true;
     box->setCurrentIndex(indexForCode(box, QString::fromLatin1(code)));
-    programmaticChange = false;
     syncRadios();   // also when the index did not move: a re-click must still land
 }
 
