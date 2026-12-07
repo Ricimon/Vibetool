@@ -7,6 +7,8 @@
 // loop, no WM_SIZE math — and here even the window assembly is one call.
 
 #include <QApplication>   // the application object (event dispatch, app-wide settings)
+#include <QFont>          // the app-wide font (Roboto)
+#include <QFontDatabase>  // loads the bundled Roboto .ttf files into the font system
 #include <QIcon>          // an icon in multiple sizes, loadable from resources
 
 #include "window.h"
@@ -14,6 +16,12 @@
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
+
+    // App-wide font: Roboto, embedded by fonts.qrc - no Roboto install needed on
+    // the machine running the app, and the look does not depend on its fonts.
+    QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/Roboto-Regular.ttf"));
+    QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/Roboto-Bold.ttf"));
+    app.setFont(QFont("Roboto"));
 
     // Window icon (title bar + taskbar button), all platforms: the copy of
     // the icon embedded by icons.qrc. The Windows build additionally compiles

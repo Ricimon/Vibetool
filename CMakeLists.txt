@@ -14,7 +14,7 @@ set(CMAKE_AUTOMOC ON)   # run moc for Q_OBJECT classes (e.g. ImageConverterPage)
 set(CMAKE_AUTORCC ON)   # needed for window/taskbar icon
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Multimedia MultimediaWidgets)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Multimedia MultimediaWidgets Network)
 
 # Every source file, declared once — both exes are built from the same list.
 set(SOURCES
@@ -24,7 +24,9 @@ set(SOURCES
     src/image_converter/image_converter.cpp
     src/image_converter/image_decode.cpp
     src/video_tools/video_tools.cpp
-    src/icons.qrc)   # Qt resource file: assets embedded into the exe (icon.ico)
+    src/google_translate/google_translate.cpp
+    src/icons.qrc   # Qt resource file: assets embedded into the exe (icon.ico)
+    src/fonts.qrc)  # Qt resource file: assets embedded into the exe (Roboto font)
 
 # Windows: the .rc is a resource script compiled into each exe (its icon).
 # windres from your MinGW handles it; there is nothing to link separately.
@@ -35,8 +37,8 @@ endif()
 qt_add_executable(vibetool WIN32 ${SOURCES})      # no console window
 qt_add_executable(vibetool-debug ${SOURCES})     # console: qDebug() output goes there
 
-target_link_libraries(vibetool PRIVATE Qt6::Widgets Qt6::Multimedia Qt6::MultimediaWidgets)
-target_link_libraries(vibetool-debug PRIVATE Qt6::Widgets Qt6::Multimedia Qt6::MultimediaWidgets)
+target_link_libraries(vibetool PRIVATE Qt6::Widgets Qt6::Multimedia Qt6::MultimediaWidgets Qt6::Network)
+target_link_libraries(vibetool-debug PRIVATE Qt6::Widgets Qt6::Multimedia Qt6::MultimediaWidgets Qt6::Network)
 
 # --- Preview decoders: WebP and AVIF, built from source in libs/ (submodules).
 # Qt has no reader for these formats, so image_decode.cpp decodes them itself
