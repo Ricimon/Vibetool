@@ -627,6 +627,8 @@ void GoogleTranslatePage::sendTranslation(QNetworkAccessManager *mgr, const QByt
         // 200 came back, parse what is there before judging the request failed.
         QJsonDocument doc;
         QString result, srcReadingText, dstReadingText;
+        QString echoedOrig;   // the input as the answer's sentence entries echo it back
+        bool completeAnswer = true;
         if (status == 200) {
             // The answer is JSON: {"sentences":[{"trans":...,"orig":...}, ...], ...}.
             // Take each sentence's "trans" string and join them into the result.
@@ -639,8 +641,17 @@ void GoogleTranslatePage::sendTranslation(QNetworkAccessManager *mgr, const QByt
                 const QJsonArray sentences = doc.object().value("sentences").toArray();
                 for (const QJsonValue &value : sentences) {
                     const QJsonObject sentence = value.toObject();
-                    if (sentence.contains("trans"))
-                        result += sentence.value("trans").toString();
+                    echoedOrig += sentence.value("orig").toString();
+                    // A translated segment carries its share of the input in "orig" and its
+                    // translation in "trans"; a reading-only segment carries neither. One that
+                    // echoes the input without translating it leaves the answer short.
+                    if (sentence.contains("orig")) {
+                        const QString trans = sentence.value("trans").toString();
+                        if (trans.isEmpty())
+                            completeAnswer = false;
+                        else
+                            result += trans;
+                    }
                     if (sentence.contains("src_translit"))
                         srcReadingText += sentence.value("src_translit").toString();
                     if (sentence.contains("translit"))
@@ -649,7 +660,12 @@ void GoogleTranslatePage::sendTranslation(QNetworkAccessManager *mgr, const QByt
             }
         }
 
-        if (result.isEmpty()) {
+        // The answer is for exactly the text sent: each translated segment carries its
+        // share of the input in "orig", and read together they give back the whole text.
+        // A body cut or swapped in transit over a flaky egress parses fine but does not
+        // add up - to this request it is no answer at all, so the attempt fails as such.
+        const bool forSentText = echoedOrig.trimmed() == sentText;
+        if (result.isEmpty() || !forSentText || !completeAnswer) {
             lastTranslatedText.clear();
             if (viaProxy) {
                 // This egress did not deliver a translation: proven not to work, so it is
