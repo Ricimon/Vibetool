@@ -63,12 +63,15 @@ static const char *const kSingleEndpoint =
 
 // Public egresses for proxy mode, fetched on demand instead of mined in the
 // background: a translation request refreshes the list itself when there is
-// none yet, the last fetch is fully used up, or it is more than 60 seconds
-// old. The state outlives any single page so entries and age survive Home
+// none yet, every entry of the last fetch proved out, or it is more than 60
+// seconds old. The state outlives any single page so entries and age survive Home
 // round trips; only the main thread ever touches it.
 struct EgressPool
 {
-    QStringList remaining;    // the last fetched list's still-unused entries, in order
+    // The candidate egresses, head first: a request tries the head. An egress stays in
+    // the pool after a success - it is the one to try again next - and is dropped only
+    // when an attempt through it proves it not to work.
+    QStringList remaining;
     QElapsedTimer sinceFetch; // ages the last fetch
     bool haveList = false;
 
@@ -77,11 +80,16 @@ struct EgressPool
         return !haveList || remaining.isEmpty() || sinceFetch.elapsed() > 60000;
     }
 
-    QString takeNext()
+    QString front() const   // the head, left in place: the egress a request will try
     {
         if (remaining.isEmpty())
             return {};
-        return remaining.takeFirst();
+        return remaining.first();
+    }
+
+    void drop(const QString &egress)   // proven not to work: out of the pool wherever it sits
+    {
+        remaining.removeAll(egress);
     }
 
     void adopt(const QStringList &egresses)
@@ -500,8 +508,8 @@ void GoogleTranslatePage::doTranslate()
     const QByteArray form = body.toString(QUrl::FullyEncoded).toUtf8();
 
     // Direct is the default. In proxy mode the request refreshes the list itself
-    // only when it must: no list yet, the last fetch fully used up, or it more
-    // than 60 seconds old. The fetch nests an event loop briefly - a short one -
+    // only when it must: no list yet, every entry of the last fetch proved out, or it
+    // more than 60 seconds old. The fetch nests an event loop briefly - a short one -
     // and a send that comes in behind it is dropped above; this hand-off then starts
     // that newer send with the list that just arrived.
     QString egress;
@@ -516,7 +524,7 @@ void GoogleTranslatePage::doTranslate()
                 return;
             }
         }
-        egress = egressPool().takeNext();
+        egress = egressPool().front();
 
         if (egress.isEmpty()) {
             pendingProxySend = false;   // this attempt is over; retry is the button's job now
@@ -644,11 +652,12 @@ void GoogleTranslatePage::sendTranslation(QNetworkAccessManager *mgr, const QByt
         if (result.isEmpty()) {
             lastTranslatedText.clear();
             if (viaProxy) {
-                // This egress did not deliver a translation, so it is used up now.
-                // Walk the list on for the same text; only when that walks dry
-                // does this request refresh the list once - and only then fall
-                // back to direct at all.
-                QString next = egressPool().takeNext();
+                // This egress did not deliver a translation: proven not to work, so it is
+                // dropped from the pool - the others stay, head first. Walk on for the same
+                // text; only when that walks dry does this request refresh the list once -
+                // and only then fall back to direct at all.
+                egressPool().drop(egress);
+                QString next = egressPool().front();
                 bool refetched = false;
                 if (next.isEmpty() && refetchesLeft > 0) {
                     noteSearching();
@@ -660,7 +669,7 @@ void GoogleTranslatePage::sendTranslation(QNetworkAccessManager *mgr, const QByt
                         return;
                     }
                     if (refetched)
-                        next = egressPool().takeNext();
+                        next = egressPool().front();
                 }
                 if (!next.isEmpty()) {
                     noteTryingEgress(next);

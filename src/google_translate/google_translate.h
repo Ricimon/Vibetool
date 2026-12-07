@@ -25,7 +25,9 @@ class QNetworkReply;
 // output. Requests go out direct by default; the "Use proxy" checkbox right of
 // the target box routes them through a public egress from
 // free-proxy-list.net, which a request fetches itself when the last
-// fetched list is missing, used up, or more than 60 seconds old.
+// fetched list is missing, every entry of it proved out, or it is more than
+// 60 seconds old. A successful egress stays the pool's head and is tried
+// first again by the next request; an egress leaves only on failure.
 class GoogleTranslatePage : public QWidget
 {
     Q_OBJECT
