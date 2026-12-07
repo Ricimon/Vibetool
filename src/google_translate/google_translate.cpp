@@ -433,9 +433,8 @@ void GoogleTranslatePage::abandonOutstandingSend()
     requestGeneration++;
     pendingProxySend = false;   // it belonged to the send that just died
     if (inFlightReply) {
-        QNetworkReply *old = inFlightReply;
+        inFlightReply->abort();
         inFlightReply = nullptr;
-        old->abort();
     }
 }
 
