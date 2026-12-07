@@ -122,6 +122,7 @@ static bool refreshEgressList()
     egressPool().adopt(candidates);
     return !candidates.isEmpty();
 }
+
 static QString radioName(const char *prefix, const char *label)
 {
     QString name = QLatin1String(prefix);
@@ -150,11 +151,7 @@ static QString languageLabel(const QString &code)
 
 
 GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
-    : QWidget(parent), nam(nullptr), proxyNam(nullptr), fromBox(nullptr), toBox(nullptr),
-      useProxyCheck(nullptr), input(nullptr), debounceTimer(nullptr), output(nullptr),
-      srcReading(nullptr), dstReading(nullptr), errorLine(nullptr),
-      srcRadios{}, dstRadios{}, srcAutoRadio(nullptr), programmaticChange(false),
-      sendOutstanding(false)
+    : QWidget(parent)
 {
     QLabel *content = new QLabel("Google Translate", this);
     content->setAlignment(Qt::AlignCenter);

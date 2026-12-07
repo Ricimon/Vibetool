@@ -46,25 +46,25 @@ private:
     void noteUsedEgress(const QString &egress);   // bottom line: the last answer came through this one
     void noteNoFunctionalProxy();   // bottom line: no usable egress (+ the retry button)
 
-    QNetworkAccessManager *nam;     // parented here: in-flight requests die with the page
-    QNetworkAccessManager *proxyNam;   // proxy-mode posts only; its egress changes per request
-    QComboBox *fromBox;             // source language; index 0 = auto-detect by the server
-    QComboBox *toBox;               // target language
-    QCheckBox *useProxyCheck;       // right of the target box: route through a public egress
-    QTextEdit *input;               // what to translate
-    QTimer *debounceTimer;          // one-shot: the request goes out a second after the last keystroke
-    QTextEdit *output;              // the translated text (read-only)
-    QLabel *srcReading;             // source reading under the input, hidden unless sent by the endpoint
-    QLabel *dstReading;             // target reading under the output, hidden unless sent by the endpoint
-    QLabel *errorLine;              // red line beneath the output, hidden unless something failed
-    QLabel *proxyStatus;            // bottom line while proxy mode is on: what the egress path is doing
-    QPushButton *retryButton;       // right of that line; only when no usable egress came through
-    bool sendOutstanding;           // guard: at most one request in flight (proxy waits nest a loop)
-    QString lastTranslatedText;     // what the visible translation was made from ("" = nothing shows)
-    bool pendingProxySend;          // proxy was opted into while a request is still settling
+    QNetworkAccessManager *nam = nullptr;     // parented here: in-flight requests die with the page
+    QNetworkAccessManager *proxyNam = nullptr;   // proxy-mode posts only; its egress changes per request
+    QComboBox *fromBox = nullptr;             // source language; index 0 = auto-detect by the server
+    QComboBox *toBox = nullptr;               // target language
+    QCheckBox *useProxyCheck = nullptr;       // right of the target box: route through a public egress
+    QTextEdit *input = nullptr;               // what to translate
+    QTimer *debounceTimer = nullptr;          // one-shot: the request goes out a second after the last keystroke
+    QTextEdit *output = nullptr;              // the translated text (read-only)
+    QLabel *srcReading = nullptr;             // source reading under the input, hidden unless sent by the endpoint
+    QLabel *dstReading = nullptr;             // target reading under the output, hidden unless sent by the endpoint
+    QLabel *errorLine = nullptr;              // red line beneath the output, hidden unless something failed
+    QLabel *proxyStatus = nullptr;            // bottom line while proxy mode is on: what the egress path is doing
+    QPushButton *retryButton = nullptr;       // right of that line; only when no usable egress came through
+    bool sendOutstanding = false;             // guard: at most one request in flight (proxy waits nest a loop)
+    QString lastTranslatedText;               // what the visible translation was made from ("" = nothing shows)
+    bool pendingProxySend = false;            // proxy was opted into while a request is still settling
 
-    QRadioButton *srcRadios[4];     // quick picks right of the input, one per QuickLang
-    QRadioButton *dstRadios[4];     // quick picks right of the output
-    QRadioButton *srcAutoRadio;     // the "Auto detect" pick, source side only
-    bool programmaticChange;        // guard: a combo change we started is not a user pick
+    QRadioButton *srcRadios[4] = {};          // quick picks right of the input, one per QuickLang
+    QRadioButton *dstRadios[4] = {};          // quick picks right of the output
+    QRadioButton *srcAutoRadio = nullptr;     // the "Auto detect" pick, source side only
+    bool programmaticChange = false;          // guard: a combo change we started is not a user pick
 };
