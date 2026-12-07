@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QElapsedTimer>
+#include <QFont>
 #include <QFontMetrics>
 #include <QLabel>
 #include <QNetworkAccessManager>
@@ -228,6 +229,15 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     // and styles into the field - the translation request carries plain text anyway.
     input->setAcceptRichText(false);
 
+    // The text itself sits larger than the rest of the page: 1.5x the normal size -
+    // only these two boxes, not the reading lines beneath them.
+    QFont bigFont = font();
+    if (bigFont.pointSizeF() > 0)
+        bigFont.setPointSizeF(bigFont.pointSizeF() * 1.5);
+    else if (bigFont.pixelSize() > 0)
+        bigFont.setPixelSize(int(bigFont.pixelSize() * 1.5));
+    input->setFont(bigFont);
+
     // The clear button leads the column right of the input: top flush with the
     // field, the source picks stacked beneath it; clicking it empties the field -
     // which also cancels a pending send.
@@ -239,6 +249,7 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     output = new QTextEdit(this);
     output->setReadOnly(true);
     output->setPlaceholderText("Translation");
+    output->setFont(bigFont);
 
     // Readings, when the endpoint sends them (dt=rm): a quiet line under each box.
     // Hidden unless the answer actually carries one for this text and pair.
