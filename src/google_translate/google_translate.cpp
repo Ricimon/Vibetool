@@ -358,8 +358,17 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     // The combos are the truth: whatever set them (a user, or detection below),
     // the radio buttons mirror what is picked. A change we started ourselves
     // skips the "user moved it" part.
+    // The source pick is a new translation request for whatever sits in the field:
+    // picking a language sends it out again - unless auto-detect has already worked
+    // out that very language, where the answer on screen was made with exactly
+    // those settings and nothing changes.
     connect(fromBox, &QComboBox::currentIndexChanged, this, [this](int) {
         syncRadios();
+        const int index = fromBox->currentIndex();
+        if (index != 0 && fromBox->itemText(0) == QStringLiteral("Auto detect - ") + languageLabel(fromBox->itemData(index).toString()))
+            return;   // that is the language auto-detect worked out: keep the answer we have
+        debounceTimer->stop();   // this send covers the current text: no queued keystroke send after it
+        doTranslate();
     });
     connect(toBox, &QComboBox::currentIndexChanged, this, [this](int) { syncRadios(); });
 
