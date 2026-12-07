@@ -738,7 +738,14 @@ void GoogleTranslatePage::sendTranslation(QNetworkAccessManager *mgr, const QByt
         srcReading->setVisible(!srcReadingText.isEmpty());
         dstReading->setText(dstReadingText);
         dstReading->setVisible(!dstReadingText.isEmpty());
-        errorLine->hide();   // a stale failure line from before would mislead
+        errorLine->hide();
+        // A shown reading line makes the page taller than the window is: grow the window to
+        // its own size hint - the same grow, never shrink the window gets when this page
+        // first entered - so the lines take their space from the window instead of stealing
+        // it from the boxes and pushing the output box down.
+        const QSize windowHint = window()->sizeHint();
+        if (windowHint.height() > window()->height())
+            window()->resize(window()->width(), windowHint.height());
 
         if (autoDetecting) {
             // What the server worked out: "src", or the first of ld_result.srclangs.
