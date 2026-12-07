@@ -13,6 +13,7 @@ class QTimer;
 class QRadioButton;
 class QTextEdit;
 class QNetworkAccessManager;
+class QNetworkReply;
 
 // The Google Translate sub-page. Type text and pick a source (or let the server
 // detect it) and target language: a second after typing goes quiet the page
@@ -34,9 +35,10 @@ public:
 
 private:
     void doTranslate();   // fire the request for the current text; the answer arrives on finished
+    void abandonOutstandingSend();   // cancel every part of the ongoing send, if any: its landings then bail out
     void sendTranslation(QNetworkAccessManager *mgr, const QByteArray &form,
                          const QString &egress, const QString &sentText, bool autoDetecting,
-                         int refetchesLeft);   // one POST; egress empty = direct
+                         int refetchesLeft, int gen);   // one POST; egress empty = direct
     void noteSearching();   // bottom line: egress wanted, none in hand yet
     void quickPick(QComboBox *box, const char *code);   // a radio was clicked: use that language
     void syncRadios();    // mirror both combos onto the quick-pick radio buttons
@@ -59,7 +61,9 @@ private:
     QLabel *errorLine = nullptr;              // red line beneath the output, hidden unless something failed
     QLabel *proxyStatus = nullptr;            // bottom line while proxy mode is on: what the egress path is doing
     QPushButton *retryButton = nullptr;       // right of that line; only when no usable egress came through
-    bool sendOutstanding = false;             // guard: at most one request in flight (proxy waits nest a loop)
+    int requestGeneration = 0;                // bumped when an ongoing send is superseded or cancelled: its finished handlers then bail
+    QNetworkReply *inFlightReply = nullptr;   // the live reply of the ongoing send, if any (there is at most one)
+    bool egressRefreshRunning = false;        // a list refresh fetch is inside its nested loop right now
     QString lastTranslatedText;               // what the visible translation was made from ("" = nothing shows)
     bool pendingProxySend = false;            // proxy was opted into while a request is still settling
 

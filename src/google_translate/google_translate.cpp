@@ -90,7 +90,7 @@ struct EgressPool
     }
 };
 
-EgressPool &egressPool()
+inline EgressPool& egressPool()
 {
     static EgressPool pool;
     return pool;
@@ -348,7 +348,7 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
         const QString text = input->toPlainText().trimmed();
         if (text.isEmpty() || text == lastTranslatedText)
             return;   // nothing to send, or the visible translation is already that one
-        if (sendOutstanding)
+        if (egressRefreshRunning || inFlightReply)
             pendingProxySend = true;   // let it settle; this handler re-fires if it fails
         else
             doTranslate();
@@ -369,6 +369,7 @@ GoogleTranslatePage::GoogleTranslatePage(QWidget *parent)
     connect(input, &QTextEdit::textChanged, this, [this]() {
         if (input->toPlainText().isEmpty()) {
             debounceTimer->stop();
+            abandonOutstandingSend();   // a send in the air is dead too: no stale answer re-writes the cleared page
             resetForNewRequest();
             output->setPlainText(QString());
             srcReading->hide();
@@ -422,6 +423,22 @@ void GoogleTranslatePage::resetForNewRequest()
     fromBox->setItemText(0, QStringLiteral("Auto detect"));
 }
 
+// Cancel every part of the send this page has on its way right now: the generation
+// bump makes any answer it still owes bail out without landing anything, and the
+// live reply is aborted where there is one. A list refresh cannot be stopped mid-loop -
+// its continuation sees the bumped generation and hands back to doTranslate for whatever
+// the box holds now, which may be nothing, in which case that hand-off quietly does not start.
+void GoogleTranslatePage::abandonOutstandingSend()
+{
+    requestGeneration++;
+    pendingProxySend = false;   // it belonged to the send that just died
+    if (inFlightReply) {
+        QNetworkReply *old = inFlightReply;
+        inFlightReply = nullptr;
+        old->abort();
+    }
+}
+
 void GoogleTranslatePage::doTranslate()
 {
     resetForNewRequest();   // every request goes out from plain "Auto detect"
@@ -429,8 +446,21 @@ void GoogleTranslatePage::doTranslate()
     const QString text = input->toPlainText().trimmed();
     if (text.isEmpty())
         return;   // nothing typed yet: no request
-    if (sendOutstanding)
-        return;   // one request covers this same text already - the debounce keeps it current
+
+    // A send may still be on its way when a new one fires in - the debounce fired for
+    // whatever is in the box now. While the previous send is still refreshing the egress
+    // list that fetch must run to the end: only its own send is dropped, and the
+    // hand-off below starts this one once the list is in. Anything else it has on its
+    // way - an egress search, a hop en route - is cancelled outright, so the new text
+    // starts clean.
+    if (egressRefreshRunning) {
+        abandonOutstandingSend();   // drops the previous request's send; the fetch keeps running
+        return;                     // its continuation hands back here for the current text
+    }
+    if (inFlightReply)
+        abandonOutstandingSend();
+
+    const int gen = requestGeneration;   // this send runs under that generation
 
     // The three form fields the endpoint takes.
     QUrlQuery body;
@@ -439,22 +469,27 @@ void GoogleTranslatePage::doTranslate()
     body.addQueryItem("tl", toBox->currentData().toString());
     body.addQueryItem("q", text);
     const QByteArray form = body.toString(QUrl::FullyEncoded).toUtf8();
-    sendOutstanding = true;   // held through the proxy wait below: one request per text
 
     // Direct is the default. In proxy mode the request refreshes the list itself
     // only when it must: no list yet, the last fetch fully used up, or it more
-    // than 60 seconds old. The fetch nests an event loop briefly - a short one;
-    // the guard above keeps the debounce from driving a second send into it.
+    // than 60 seconds old. The fetch nests an event loop briefly - a short one -
+    // and a send that comes in behind it is dropped above; this hand-off then starts
+    // that newer send with the list that just arrived.
     QString egress;
     if (useProxyCheck->isChecked()) {
         if (egressPool().needsRefresh()) {
             noteSearching();   // bottom line: the list is being fetched right now
+            egressRefreshRunning = true;
             refreshEgressList();
+            egressRefreshRunning = false;
+            if (requestGeneration != gen) {
+                doTranslate();   // a newer send came in behind the fetch: start it instead
+                return;
+            }
         }
         egress = egressPool().takeNext();
 
         if (egress.isEmpty()) {
-            sendOutstanding = false;
             pendingProxySend = false;   // this attempt is over; retry is the button's job now
             output->setPlainText(QString());
             srcReading->hide();
@@ -467,8 +502,7 @@ void GoogleTranslatePage::doTranslate()
 
     if (!egress.isEmpty())
         noteTryingEgress(egress);   // bottom line: this egress is being used right now
-    sendTranslation(useProxyCheck->isChecked() ? proxyNam : nam, form, egress, text, autoDetecting, 1);
-    sendOutstanding = false;   // posted: the request now runs on its own, answer on finished
+    sendTranslation(useProxyCheck->isChecked() ? proxyNam : nam, form, egress, text, autoDetecting, 1, gen);
 }
 
 void GoogleTranslatePage::noteSearching()
@@ -509,7 +543,7 @@ void GoogleTranslatePage::noteNoFunctionalProxy()
 
 void GoogleTranslatePage::sendTranslation(QNetworkAccessManager *mgr, const QByteArray &form,
                                           const QString &egress, const QString &sentText,
-                                          bool autoDetecting, int refetchesLeft)
+                                          bool autoDetecting, int refetchesLeft, int gen)
 {
     // The exact request the @vitalets/google-translate-api v9 library sends: one
     // POST to the endpoint translate.google.com serves, with no page fetch and no
@@ -534,6 +568,7 @@ void GoogleTranslatePage::sendTranslation(QNetworkAccessManager *mgr, const QByt
     }
 
     QNetworkReply *reply = mgr->post(request, form);
+    inFlightReply = reply;   // live until its finished settles it or a newer send aborts it
     if (viaProxy)
         // A dead tunnel would otherwise hold the reply open indefinitely; cut it.
         QTimer::singleShot(25000, reply, [reply]() { reply->abort(); });
@@ -542,8 +577,12 @@ void GoogleTranslatePage::sendTranslation(QNetworkAccessManager *mgr, const QByt
     // goes Home mid-request, this object disconnects with the page and the
     // network manager cleans the request up.
     QObject::connect(reply, &QNetworkReply::finished, this,
-                     [this, reply, form, egress, sentText, autoDetecting, viaProxy, refetchesLeft]() {
+                     [this, reply, form, egress, sentText, autoDetecting, viaProxy, refetchesLeft, gen]() {
         reply->deleteLater();
+        if (gen != requestGeneration)
+            return;   // superseded: everything this send owes is dead - nothing of it may land
+        if (inFlightReply == reply)
+            inFlightReply = nullptr;
 
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         // A free egress can break the HTTP stream in ways Qt reports as a protocol
@@ -584,18 +623,24 @@ void GoogleTranslatePage::sendTranslation(QNetworkAccessManager *mgr, const QByt
                 bool refetched = false;
                 if (next.isEmpty() && refetchesLeft > 0) {
                     noteSearching();
+                    egressRefreshRunning = true;
                     refetched = refreshEgressList();
+                    egressRefreshRunning = false;
+                    if (requestGeneration != gen) {
+                        doTranslate();   // a newer send came in behind the fetch: start it instead
+                        return;
+                    }
                     if (refetched)
                         next = egressPool().takeNext();
                 }
                 if (!next.isEmpty()) {
                     noteTryingEgress(next);
                     sendTranslation(proxyNam, form, next, sentText, autoDetecting,
-                                    refetched ? refetchesLeft - 1 : refetchesLeft);
+                                    refetched ? refetchesLeft - 1 : refetchesLeft, gen);
                     return;
                 }
                 noteNoFunctionalProxy();
-                sendTranslation(nam, form, QString(), sentText, autoDetecting, refetchesLeft);
+                sendTranslation(nam, form, QString(), sentText, autoDetecting, refetchesLeft, gen);
                 return;
             }
             // 429 is the endpoint's rate limit: say so plainly instead of
