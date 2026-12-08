@@ -94,8 +94,8 @@ protected:
         const double inA = double(mW) / mH;   // the video's aspect
         double outA = double(width()) / height();
         int fw = 0, fh = 0;
-        if (inA > outA) { fh = height(); fw = int(fh * inA + 0.5); }
-        else            { fw = width();  fh = int(fw / inA + 0.5); }
+        if (inA > outA) { fw = width();  fh = int(fw / inA + 0.5); }   // wider: limited by the width
+        else            { fh = height(); fw = int(fh * inA + 0.5); }   // taller: limited by the height
         const int fx = (width() - fw) / 2, fy = (height() - fh) / 2;   // the letterboxed frame
         double cw = fw, ch = fh;   // the crop: the aspect's centered fit inside the frame
         if (fw / double(fh) > mAspect)
