@@ -23,7 +23,7 @@ private:
     void updateHexOutput();   // row two: decimal input -> the 0x-prefixed hex shown to its right
 
     QLineEdit *hexInput;    // row one's field (the 0x is a prefix label, not typed text)
-    QLabel *decOutput;      // row one's output: the decimal conversion
+    QLineEdit *decOutput;   // row one's output: the decimal conversion (read-only, copyable)
     QLineEdit *decInput;    // row two's field (plain decimal digits)
-    QLabel *hexOutput;      // row two's output: the hexadecimal conversion
+    QLineEdit *hexOutput;   // row two's output: the hexadecimal conversion (read-only, copyable)
 };

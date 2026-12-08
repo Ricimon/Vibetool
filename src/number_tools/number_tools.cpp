@@ -16,9 +16,10 @@ NumberToolsPage::NumberToolsPage(QWidget *parent)
     QLabel *hexPrefix = new QLabel("0x", this);
     hexInput = new QLineEdit(this);
     hexInput->setObjectName("hexInput");
-    decOutput = new QLabel(this);
+    decOutput = new QLineEdit(this);
     decOutput->setObjectName("decOutput");
-    decOutput->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    decOutput->setReadOnly(true);   // output only: the user copies it, never types in it
+    decOutput->setAlignment(Qt::AlignRight);
 
     QHBoxLayout *row1 = new QHBoxLayout();
     row1->addWidget(hexPrefix);
@@ -29,9 +30,10 @@ NumberToolsPage::NumberToolsPage(QWidget *parent)
     // Row two: a decimal number in, its hexadecimal value out (0x-prefixed).
     decInput = new QLineEdit(this);
     decInput->setObjectName("decInput");
-    hexOutput = new QLabel(this);
+    hexOutput = new QLineEdit(this);
     hexOutput->setObjectName("hexOutput");
-    hexOutput->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    hexOutput->setReadOnly(true);   // output only: the user copies it, never types in it
+    hexOutput->setAlignment(Qt::AlignRight);
 
     QHBoxLayout *row2 = new QHBoxLayout();
     row2->addWidget(decInput);
@@ -49,6 +51,8 @@ NumberToolsPage::NumberToolsPage(QWidget *parent)
 
     hexInput->setMinimumWidth(180);
     decInput->setMinimumWidth(180);
+    decOutput->setMinimumWidth(180);
+    hexOutput->setMinimumWidth(180);
 
     // Live conversion: each field keeps its output in sync as it changes.
     QObject::connect(hexInput, &QLineEdit::textChanged, this, [this]() { updateDecOutput(); });
