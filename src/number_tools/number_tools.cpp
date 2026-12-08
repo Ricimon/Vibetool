@@ -64,7 +64,8 @@ NumberToolsPage::NumberToolsPage(QWidget *parent)
     rows->addWidget(arrow2,    1, 3);
     rows->addWidget(hexOutput, 1, 4);
     rows->setHorizontalSpacing(0);   // columns touch; the air is each label's own margin
-    rows->setColumnStretch(4, 1);   // extra window width goes to the output column
+    rows->setColumnStretch(2, 1);   // expanding the window splits the extra width...
+    rows->setColumnStretch(4, 1);   // ...evenly between the input column and the output column
 
     QVBoxLayout *center = new QVBoxLayout();
     center->addWidget(content);
