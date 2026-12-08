@@ -25,16 +25,22 @@ NumberToolsPage::NumberToolsPage(QWidget *parent)
     decOutput->setAlignment(Qt::AlignRight);
 
     // The two rows share one grid so the columns line up: the input-type label,
-    // then the input column, then the arrow column, then the output column.
+    // then a narrow column holding the hex field's 0x prefix (empty in row two),
+    // then the fields, then the arrows, then the outputs.
     QGridLayout *rows = new QGridLayout();
     rows->addWidget(hexLabel,  0, 0);
-    rows->addWidget(hexInput,  0, 1);
+
+    QLabel *hexPrefix = new QLabel("0x", this);   // in front of the hex field,
+    hexPrefix->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    hexPrefix->setContentsMargins(0, 0, 6, 0);   // a little air before the field
+    rows->addWidget(hexPrefix, 0, 1);
+    rows->addWidget(hexInput,  0, 2);
 
     QLabel *arrow1 = new QLabel(QChar(0x2192), this);   // the row's "goes to" arrow
     arrow1->setAlignment(Qt::AlignCenter);
     arrow1->setContentsMargins(8, 0, 8, 0);   // air on both sides of the arrow
-    rows->addWidget(arrow1,    0, 2);
-    rows->addWidget(decOutput, 0, 3);
+    rows->addWidget(arrow1,    0, 3);
+    rows->addWidget(decOutput, 0, 4);
 
     // Row two: a decimal number in, its hexadecimal value out (0x-prefixed).
     decInput = new QLineEdit(this);
@@ -48,15 +54,17 @@ NumberToolsPage::NumberToolsPage(QWidget *parent)
     decLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     decLabel->setContentsMargins(0, 0, 6, 0);
     rows->addWidget(decLabel,  1, 0);
-    rows->addWidget(decInput,  1, 1);
+    // The decimal field spans the 0x column and the field column: its left edge
+    // is flush with the 0x's while its right edge stays at the arrow's.
+    rows->addWidget(decInput,  1, 1, 1, 2);
 
     QLabel *arrow2 = new QLabel(QChar(0x2192), this);   // the row's "goes to" arrow
     arrow2->setAlignment(Qt::AlignCenter);
     arrow2->setContentsMargins(8, 0, 8, 0);   // air on both sides of the arrow
-    rows->addWidget(arrow2,    1, 2);
-    rows->addWidget(hexOutput, 1, 3);
+    rows->addWidget(arrow2,    1, 3);
+    rows->addWidget(hexOutput, 1, 4);
     rows->setHorizontalSpacing(0);   // columns touch; the air is each label's own margin
-    rows->setColumnStretch(3, 1);   // extra window width goes to the output column
+    rows->setColumnStretch(4, 1);   // extra window width goes to the output column
 
     QVBoxLayout *center = new QVBoxLayout();
     center->addWidget(content);
