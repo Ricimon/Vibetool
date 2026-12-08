@@ -1,0 +1,82 @@
+#include "number_tools.h"
+
+#include <QHBoxLayout>   // a layout that places widgets in a horizontal row
+#include <QLabel>         // a widget that displays text
+#include <QLineEdit>      // a box for typing
+#include <QVBoxLayout>    // a layout: places widgets in a vertical column and re-lays them out on resize
+
+NumberToolsPage::NumberToolsPage(QWidget *parent)
+    : QWidget(parent), hexInput(nullptr), decOutput(nullptr), decInput(nullptr), hexOutput(nullptr)
+{
+    QLabel *content = new QLabel("Number tools", this);
+    content->setAlignment(Qt::AlignCenter);
+
+    // Row one: a hexadecimal number in, its decimal value out. The 0x sits in
+    // front of the field as its label; the field itself carries only digits.
+    QLabel *hexPrefix = new QLabel("0x", this);
+    hexInput = new QLineEdit(this);
+    hexInput->setObjectName("hexInput");
+    decOutput = new QLabel(this);
+    decOutput->setObjectName("decOutput");
+    decOutput->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+
+    QHBoxLayout *row1 = new QHBoxLayout();
+    row1->addWidget(hexPrefix);
+    row1->addWidget(hexInput);
+    row1->addStretch();
+    row1->addWidget(decOutput);
+
+    // Row two: a decimal number in, its hexadecimal value out (0x-prefixed).
+    decInput = new QLineEdit(this);
+    decInput->setObjectName("decInput");
+    hexOutput = new QLabel(this);
+    hexOutput->setObjectName("hexOutput");
+    hexOutput->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+
+    QHBoxLayout *row2 = new QHBoxLayout();
+    row2->addWidget(decInput);
+    row2->addStretch();
+    row2->addWidget(hexOutput);
+
+    QVBoxLayout *center = new QVBoxLayout();
+    center->addWidget(content);
+    center->addLayout(row1);
+    center->addLayout(row2);
+
+    QVBoxLayout *layout = new QVBoxLayout(this);
+    layout->addLayout(center);      // ...the title + two rows (fixed height)...
+    layout->addStretch();           // ...and more empty space. Top+bottom => centered.
+
+    hexInput->setMinimumWidth(180);
+    decInput->setMinimumWidth(180);
+
+    // Live conversion: each field keeps its output in sync as it changes.
+    QObject::connect(hexInput, &QLineEdit::textChanged, this, [this]() { updateDecOutput(); });
+    QObject::connect(decInput, &QLineEdit::textChanged, this, [this]() { updateHexOutput(); });
+}
+
+void NumberToolsPage::updateDecOutput()
+{
+    const QString t = hexInput->text();
+    // Only digits (a-f in either case); the 0x is the prefix label, not typed text.
+    bool ok = !t.isEmpty();
+    for (const QChar &ch : t) {
+        if (!(ch >= QLatin1Char('0') && ch <= QLatin1Char('9')) && !(ch >= QLatin1Char('a') && ch <= QLatin1Char('f'))
+            && !(ch >= QLatin1Char('A') && ch <= QLatin1Char('F')))
+            ok = false;
+    }
+    const quint64 v = ok ? t.toULongLong(&ok, 16) : 0;   // also false past 2^64-1
+    decOutput->setText(ok ? QString::number(v) : QString());
+}
+
+void NumberToolsPage::updateHexOutput()
+{
+    const QString t = decInput->text();
+    bool ok = !t.isEmpty();
+    for (const QChar &ch : t) {
+        if (!(ch >= QLatin1Char('0') && ch <= QLatin1Char('9')))
+            ok = false;
+    }
+    const quint64 v = ok ? t.toULongLong(&ok, 10) : 0;   // also false past 2^64-1
+    hexOutput->setText(ok ? QStringLiteral("0x") + QString::number(v, 16) : QString());
+}
