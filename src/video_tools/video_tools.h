@@ -34,9 +34,9 @@ class QProcess;
 class QProgressBar;
 class QPushButton;
 class QSpinBox;
-class QVideoWidget;
+class QVideoSink;
 
-class CropOverlay;   // the green crop lines over the preview, built in video_tools.cpp
+class PreviewSurface;   // the preview that paints its frames and the crop lines itself, built in video_tools.cpp
 
 class VideoToolsPage : public QWidget
 {
@@ -67,9 +67,9 @@ private:
 
     QLineEdit *pathEdit = nullptr;
     QAudioOutput *audioOut = nullptr;   // The sound of the video is routed here — muted, so it never comes out loud
-    QMediaPlayer *player = nullptr;   // owns playback; renders into `video`
+    QMediaPlayer *player = nullptr;   // owns playback; its frames flow through `sink` into the preview
     QWidget *videoArea = nullptr;   // everything below the path box; always on screen (fields hold placeholders)
-    QVideoWidget *video = nullptr;    // the preview: the video's frames, in videoArea — hidden while no video is valid
+    PreviewSurface *preview = nullptr;   // the preview: paints the video's frames and crop lines itself — hidden while no video is valid
     QLabel *stats = nullptr;          // size / resolution / length list beneath the player
     QWidget *resControls = nullptr;   // the "Resolution [w] x [h] 100% 75% 50% 25%" row above the CRF field
     QSpinBox *widthSpin = nullptr;   // 0 x 0 until a valid video loads (or a value is typed)
@@ -82,7 +82,7 @@ private:
     QLineEdit *cropHeightEdit = nullptr;
     bool cropTouched = false;   // the user (or a ratio button) changed the fields: stop auto-filling from metadata
     bool cropSyncing = false;   // a field is being set programmatically: don't mark it touched
-    CropOverlay *cropOverlay = nullptr;   // green lines over the preview marking the crop's area
+    QVideoSink *sink = nullptr;   // the player's frame source; feeds the preview
     bool resSyncing = false;   // one field is being set programmatically: don't recompute back
     bool showDimensionError = false;   // the red line currently carries the even-dimension message
     bool encodeCanceled = false;   // this encode's exit is a user cancel, not an ffmpeg error

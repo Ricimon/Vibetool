@@ -23,7 +23,9 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QResizeEvent>
-#include <QVideoWidget>
+#include <QImage>
+#include <QVideoFrame>
+#include <QVideoSink>
 #include <QVBoxLayout>
 
 // Human shapes for the stats list. Values at or below zero mean "not known yet".
@@ -73,51 +75,69 @@ static double readCropRatio(QLineEdit *width, QLineEdit *height)
     return (!okW || !okH || w <= 0 || h <= 0) ? 0 : w / h;
 }
 
-// The green crop lines: a mouse-transparent frame over the preview. It marks the
-// area a centered crop would keep - the frame letterboxed exactly like the video
-// widget shows it, and the aspect's centered fit inside that frame.
-class CropOverlay : public QWidget
+// The preview surface: paints the decoded video frames itself - ordinary 2D
+// painting - and over them, while a real crop is in effect, the green lines
+// marking the area a centered crop would keep (the frame letterboxed exactly
+// like it is shown here). A QVideoWidget on a GPU platform renders its frames
+// straight into the window surface at its rect, covering any ordinary widget
+// placed above it, so the frames come from the player's sink instead; plain
+// painting keeps the compositing the same on every platform.
+class PreviewSurface : public QWidget
 {
 public:
-    explicit CropOverlay(QWidget *parent)
+    explicit PreviewSurface(QWidget *parent)
         : QWidget(parent)
     {
         setAttribute(Qt::WA_TransparentForMouseEvents);   // drags pass through to the page
         hide();
     }
-    void setCrop(int width, int height, double aspect)
+    void setFrame(const QImage &frame)
     {
-        mW = width;
-        mH = height;
+        mFrame = frame;
+        update();
+    }
+    void setCrop(double aspect, bool lines)
+    {
         mAspect = aspect;
+        mLines = lines;
         update();
     }
 
 protected:
     void paintEvent(QPaintEvent *) override
     {
-        if (mW == 0 || mH == 0 || mAspect <= 0)
+        QPainter p(this);
+        if (mFrame.isNull()) {
+            p.fillRect(rect(), Qt::black);   // a black box like QVideoWidget, before the first frame
             return;
-        const double inA = double(mW) / mH;   // the video's aspect
+        }
+        // The frame fitted exactly like QVideoWidget shows it by default:
+        // letterboxed in the center of this widget.
+        const double inA = double(mFrame.width()) / mFrame.height();
         double outA = double(width()) / height();
         int fw = 0, fh = 0;
         if (inA > outA) { fw = width();  fh = int(fw / inA + 0.5); }   // wider: limited by the width
         else            { fh = height(); fw = int(fh * inA + 0.5); }   // taller: limited by the height
-        const int fx = (width() - fw) / 2, fy = (height() - fh) / 2;   // the letterboxed frame
+        p.fillRect(rect(), Qt::black);
+        p.drawImage(QRectF((width() - fw) / 2, (height() - fh) / 2, fw, fh),
+                   mFrame, QRectF(mFrame.rect()));
+        if (!mLines || mAspect <= 0)
+            return;
         double cw = fw, ch = fh;   // the crop: the aspect's centered fit inside the frame
         if (fw / double(fh) > mAspect)
             cw = fh * mAspect;
         else
             ch = fw / mAspect;
-        QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         p.setPen(QPen(QColor(0, 200, 0), 3));
-        p.drawRect(QRectF(fx + (fw - cw) / 2, fy + (fh - ch) / 2, cw, ch));
+        p.drawRect(QRectF((width() - fw) / 2 + (fw - cw) / 2,
+                          (height() - fh) / 2 + (fh - ch) / 2, cw, ch));
     }
 
 private:
-    int mW = 0, mH = 0;
+    QImage mFrame;
     double mAspect = 0;
+    bool mLines = false;
 };
 
 // The line to show under Encode when ffmpeg fails: the last stderr line that
@@ -170,21 +190,14 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     QVBoxLayout *slotLayout = new QVBoxLayout(previewSlot);
     slotLayout->setContentsMargins(0, 0, 0, 0);
 
-    // The preview plays into this widget; the player decodes next to it. Hidden
-    // while no video is valid: an empty QVideoWidget would just paint a black box.
-    video = new QVideoWidget(previewSlot);
-    video->setFixedSize(QSize(previewWidth, previewHeight));
-    slotLayout->addWidget(video);
-    video->hide();
-    // The player has no mouse UI of its own (no controls by design): let every drag
-    // that lands on it reach the page's drop handler instead.
-    video->setAttribute(Qt::WA_TransparentForMouseEvents);
-
-    // The green crop lines live in a frame over the preview: mouse-transparent like
-    // everything else on top, hidden unless a real crop is in effect.
-    cropOverlay = new CropOverlay(previewSlot);
-    cropOverlay->setObjectName(QStringLiteral("cropOverlay"));
-    cropOverlay->setGeometry(0, 0, previewWidth, previewHeight);
+    // The preview paints its own frames (see the class above): hidden while no
+    // video is valid - it would just paint a black box. The player has no mouse
+    // UI of its own (no controls by design), so every drag that lands here
+    // reaches the page's drop handler instead.
+    preview = new PreviewSurface(previewSlot);
+    preview->setObjectName("preview");
+    preview->setFixedSize(QSize(previewWidth, previewHeight));
+    slotLayout->addWidget(preview);
     // The list of stats about the current video, beneath the player: file size,
     // resolution, length.
     stats = new QLabel(videoArea);
@@ -381,7 +394,11 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     audioOut->setMuted(true);
 
     player = new QMediaPlayer(this);
-    player->setVideoOutput(video);
+    sink = new QVideoSink(this);   // the frames flow into this, and from it into the preview
+    player->setVideoSink(sink);
+    QObject::connect(sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
+        preview->setFrame(frame.toImage());
+    });
     player->setAudioOutput(audioOut);
     player->setLoops(-1);   // play forever: -1 = loop indefinitely
 
@@ -398,7 +415,7 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     // preview rather than leaving a black box in its place (the controls stay).
     QObject::connect(player, &QMediaPlayer::errorChanged, this, [this]() {
         if (player->error() != QMediaPlayer::NoError)
-            video->hide();
+            preview->hide();
     });
 
     // The area under the box: preview, stats, CRF field, Encode button, and the
@@ -492,11 +509,11 @@ void VideoToolsPage::updatePreview()
 
     if (source.isEmpty()) {
         player->stop();
-        video->hide();   // no valid path -> no preview (the controls below stay, with placeholders)
+        preview->hide();   // no valid path -> no preview (the controls below stay, with placeholders)
         return;
     }
 
-    video->show();
+    preview->show();
     refreshStats();   // file size is known right away; the rest arrives with metadata
     player->play();   // auto-play from the start, whatever the current position is
 }
@@ -546,9 +563,8 @@ void VideoToolsPage::syncCropOverlay()
 {
     const double aspect = readCropRatio(cropWidthEdit, cropHeightEdit);
     const double srcAspect = (srcW != 0 && srcH != 0) ? double(srcW) / srcH : 0;
-    cropOverlay->setCrop(srcW, srcH, aspect);
-    cropOverlay->setVisible(cropToggle->isChecked() && aspect > 0
-                            && srcAspect > 0 && !qFuzzyCompare(aspect, srcAspect));
+    preview->setCrop(aspect, cropToggle->isChecked() && aspect > 0
+                     && srcAspect > 0 && !qFuzzyCompare(aspect, srcAspect));
 }
 
 // The window tears sub-pages down on the way back to Home: the QProcess dies
