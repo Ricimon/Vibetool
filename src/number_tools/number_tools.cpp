@@ -1,6 +1,6 @@
 #include "number_tools.h"
 
-#include <QHBoxLayout>   // a layout that places widgets in a horizontal row
+#include <QGridLayout>    // one grid: both rows' input and output columns line up
 #include <QLabel>         // a widget that displays text
 #include <QLineEdit>      // a box for typing
 #include <QVBoxLayout>    // a layout: places widgets in a vertical column and re-lays them out on resize
@@ -14,6 +14,7 @@ NumberToolsPage::NumberToolsPage(QWidget *parent)
     // Row one: a hexadecimal number in, its decimal value out. The 0x sits in
     // front of the field as its label; the field itself carries only digits.
     QLabel *hexPrefix = new QLabel("0x", this);
+    hexPrefix->setContentsMargins(0, 0, 6, 0);   // a little air between the label and the field
     hexInput = new QLineEdit(this);
     hexInput->setObjectName("hexInput");
     decOutput = new QLineEdit(this);
@@ -21,11 +22,13 @@ NumberToolsPage::NumberToolsPage(QWidget *parent)
     decOutput->setReadOnly(true);   // output only: the user copies it, never types in it
     decOutput->setAlignment(Qt::AlignRight);
 
-    QHBoxLayout *row1 = new QHBoxLayout();
-    row1->addWidget(hexPrefix);
-    row1->addWidget(hexInput);
-    row1->addStretch();
-    row1->addWidget(decOutput);
+    // The two rows share one grid so the columns line up: the prefix, then the
+    // input column, then the output column. Row two leaves the prefix cell
+    // empty, which is what puts its field directly under row one's.
+    QGridLayout *rows = new QGridLayout();
+    rows->addWidget(hexPrefix, 0, 0);   // the prefix: only in front of the hex field
+    rows->addWidget(hexInput,  0, 1);
+    rows->addWidget(decOutput, 0, 2);
 
     // Row two: a decimal number in, its hexadecimal value out (0x-prefixed).
     decInput = new QLineEdit(this);
@@ -35,15 +38,14 @@ NumberToolsPage::NumberToolsPage(QWidget *parent)
     hexOutput->setReadOnly(true);   // output only: the user copies it, never types in it
     hexOutput->setAlignment(Qt::AlignRight);
 
-    QHBoxLayout *row2 = new QHBoxLayout();
-    row2->addWidget(decInput);
-    row2->addStretch();
-    row2->addWidget(hexOutput);
+    rows->addWidget(decInput,  1, 1);
+    rows->addWidget(hexOutput, 1, 2);
+    rows->setHorizontalSpacing(0);   // no gap: the inputs' right edge is the outputs' left edge
+    rows->setColumnStretch(2, 1);   // extra window width goes to the output column
 
     QVBoxLayout *center = new QVBoxLayout();
     center->addWidget(content);
-    center->addLayout(row1);
-    center->addLayout(row2);
+    center->addLayout(rows);
 
     QVBoxLayout *layout = new QVBoxLayout(this);
     layout->addLayout(center);      // ...the title + two rows (fixed height)...
