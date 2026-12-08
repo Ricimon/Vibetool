@@ -11,10 +11,12 @@ NumberToolsPage::NumberToolsPage(QWidget *parent)
     QLabel *content = new QLabel("Number tools", this);
     content->setAlignment(Qt::AlignCenter);
 
-    // Row one: a hexadecimal number in, its decimal value out. The 0x sits in
-    // front of the field as its label; the field itself carries only digits.
-    QLabel *hexPrefix = new QLabel("0x", this);
-    hexPrefix->setContentsMargins(0, 0, 6, 0);   // a little air between the label and the field
+    // Row one: a hexadecimal number in, its decimal value out. Each row is
+    // prefixed with its input type (Hex / Decimal) and carries an arrow
+    // between its field and its output.
+    QLabel *hexLabel = new QLabel("Hex", this);
+    hexLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    hexLabel->setContentsMargins(0, 0, 6, 0);   // a little air between the label and the field
     hexInput = new QLineEdit(this);
     hexInput->setObjectName("hexInput");
     decOutput = new QLineEdit(this);
@@ -22,13 +24,17 @@ NumberToolsPage::NumberToolsPage(QWidget *parent)
     decOutput->setReadOnly(true);   // output only: the user copies it, never types in it
     decOutput->setAlignment(Qt::AlignRight);
 
-    // The two rows share one grid so the columns line up: the prefix, then the
-    // input column, then the output column. Row two leaves the prefix cell
-    // empty, which is what puts its field directly under row one's.
+    // The two rows share one grid so the columns line up: the input-type label,
+    // then the input column, then the arrow column, then the output column.
     QGridLayout *rows = new QGridLayout();
-    rows->addWidget(hexPrefix, 0, 0);   // the prefix: only in front of the hex field
+    rows->addWidget(hexLabel,  0, 0);
     rows->addWidget(hexInput,  0, 1);
-    rows->addWidget(decOutput, 0, 2);
+
+    QLabel *arrow1 = new QLabel(QChar(0x2192), this);   // the row's "goes to" arrow
+    arrow1->setAlignment(Qt::AlignCenter);
+    arrow1->setContentsMargins(8, 0, 8, 0);   // air on both sides of the arrow
+    rows->addWidget(arrow1,    0, 2);
+    rows->addWidget(decOutput, 0, 3);
 
     // Row two: a decimal number in, its hexadecimal value out (0x-prefixed).
     decInput = new QLineEdit(this);
@@ -38,10 +44,19 @@ NumberToolsPage::NumberToolsPage(QWidget *parent)
     hexOutput->setReadOnly(true);   // output only: the user copies it, never types in it
     hexOutput->setAlignment(Qt::AlignRight);
 
+    QLabel *decLabel = new QLabel("Decimal", this);
+    decLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    decLabel->setContentsMargins(0, 0, 6, 0);
+    rows->addWidget(decLabel,  1, 0);
     rows->addWidget(decInput,  1, 1);
-    rows->addWidget(hexOutput, 1, 2);
-    rows->setHorizontalSpacing(0);   // no gap: the inputs' right edge is the outputs' left edge
-    rows->setColumnStretch(2, 1);   // extra window width goes to the output column
+
+    QLabel *arrow2 = new QLabel(QChar(0x2192), this);   // the row's "goes to" arrow
+    arrow2->setAlignment(Qt::AlignCenter);
+    arrow2->setContentsMargins(8, 0, 8, 0);   // air on both sides of the arrow
+    rows->addWidget(arrow2,    1, 2);
+    rows->addWidget(hexOutput, 1, 3);
+    rows->setHorizontalSpacing(0);   // columns touch; the air is each label's own margin
+    rows->setColumnStretch(3, 1);   // extra window width goes to the output column
 
     QVBoxLayout *center = new QVBoxLayout();
     center->addWidget(content);
@@ -64,7 +79,7 @@ NumberToolsPage::NumberToolsPage(QWidget *parent)
 void NumberToolsPage::updateDecOutput()
 {
     const QString t = hexInput->text();
-    // Only digits (a-f in either case); the 0x is the prefix label, not typed text.
+    // Only digits (a-f in either case) — the Hex prefix is a label, not typed text.
     bool ok = !t.isEmpty();
     for (const QChar &ch : t) {
         if (!(ch >= QLatin1Char('0') && ch <= QLatin1Char('9')) && !(ch >= QLatin1Char('a') && ch <= QLatin1Char('f'))
