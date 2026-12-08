@@ -59,6 +59,7 @@ static int evenRound(double value)
 }
 
 // Greatest common divisor: factors a W:H ratio down to its shortest form (1920x1080 -> 16:9).
+// https://www.geeksforgeeks.org/dsa/program-to-find-gcd-or-hcf-of-two-numbers/
 static int gcd(int a, int b)
 {
     while (b != 0) { const int r = a % b; a = b; b = r; }
