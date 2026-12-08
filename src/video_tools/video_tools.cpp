@@ -71,8 +71,8 @@ static QString ffmpegErrorMessage(const QString &log)
     return fallback.isEmpty() ? QStringLiteral("ffmpeg failed") : fallback;
 }
 
-const int previewWidth = 380;   // the video box, same size as the image converter's preview
-const int previewHeight = 200;
+const int previewWidth = 400;   // the video box, same size as the image converter's preview
+const int previewHeight = 225;
 
 // "Video tools" sub-page: title + path box, and a muted, auto-playing, looping
 // preview while the box names an .mp4. Navigation (the "Home" button) is owned
@@ -147,7 +147,7 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     for (const int pct : {100, 75, 50, 25}) {
         QPushButton *scaleButton = new QPushButton(QStringLiteral("%1%").arg(pct), resControls);
         scaleButton->setObjectName(QStringLiteral("scale%1").arg(pct));
-        scaleButton->setFixedWidth(40);
+        scaleButton->setFixedWidth(45);
         const int p = pct;
         QObject::connect(scaleButton, &QPushButton::clicked, this, [this, p]() { applyScale(p); });
         resRow->addWidget(scaleButton);
@@ -265,8 +265,10 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     // encode's conflict/progress/list rows.
     QVBoxLayout *area = new QVBoxLayout(videoArea);
     area->setContentsMargins(0, 0, 0, 0);
-    area->addWidget(previewSlot);  // the player's frames (or its reserved space), first under the box
-    area->addWidget(stats);        // and the stats list right under the player
+    // The column is as wide as its widest row (the resolution controls): center the
+    // 400-wide player and, with it, the stats that sit right under it.
+    area->addWidget(previewSlot, 0, Qt::AlignHCenter);   // the player's frames (or its reserved space), first under the box
+    area->addWidget(stats, 0, Qt::AlignHCenter);         // and the stats list right under the player
     area->addWidget(resControls);  // then the resolution to encode at...
     area->addWidget(crfControls);       // ...one CRF field per codec, each over its button...
     area->addLayout(encodeRow);         // ...and the two encode buttons below them
