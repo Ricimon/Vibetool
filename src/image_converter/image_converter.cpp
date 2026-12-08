@@ -17,8 +17,8 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
-const int previewWidth = 380;
-const int previewHeight = 200;
+const int previewWidth = 400;
+const int previewHeight = 225;
 
 // Placeholder sub-page: just the centered title + path box. Navigation
 // (the "Home" button) is owned by main.cpp, which renders it above the pages.

@@ -131,7 +131,7 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     widthSpin->setObjectName("widthInput");
     widthSpin->setRange(0, 16384);   // no valid video is 0; a fresh spin box starts there
     widthSpin->setSingleStep(2);   // step by 2: the arrows alone can't make it odd
-    widthSpin->setFixedWidth(55);
+    widthSpin->setFixedWidth(60);
     QLabel *xTimes = new QLabel("x", resControls);
     heightSpin = new QSpinBox(resControls);
     heightSpin->setObjectName("heightInput");
@@ -147,7 +147,7 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     for (const int pct : {100, 75, 50, 25}) {
         QPushButton *scaleButton = new QPushButton(QStringLiteral("%1%").arg(pct), resControls);
         scaleButton->setObjectName(QStringLiteral("scale%1").arg(pct));
-        scaleButton->setFixedWidth(45);
+        scaleButton->setFixedWidth(47);
         const int p = pct;
         QObject::connect(scaleButton, &QPushButton::clicked, this, [this, p]() { applyScale(p); });
         resRow->addWidget(scaleButton);
@@ -165,14 +165,14 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     h264CrfEdit->setObjectName("crfInput");
     h264CrfEdit->setRange(0, 51);
     h264CrfEdit->setValue(23);   // x264's own default
-    h264CrfEdit->setFixedWidth(80);
+    h264CrfEdit->setFixedWidth(50);
     QLabel *h264CrfDefaultLabel = new QLabel("(default 23)", crfControls);
     // AV1's CRF is libsvtav1's scale (0-63), not x264's.
     av1CrfEdit = new QSpinBox(crfControls);
     av1CrfEdit->setObjectName("av1CrfInput");
     av1CrfEdit->setRange(0, 63);
     av1CrfEdit->setValue(32);   // the usual starting point on AV1's scale
-    av1CrfEdit->setFixedWidth(80);
+    av1CrfEdit->setFixedWidth(h264CrfEdit->width());
     QLabel *av1DefaultLabel = new QLabel("(default 32)", crfControls);
     // Two halves, split exactly like the button row below: each field sits over
     // its own "Encode ..." button, left-aligned in its half.
@@ -268,7 +268,7 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     // The column is as wide as its widest row (the resolution controls): center the
     // 400-wide player and, with it, the stats that sit right under it.
     area->addWidget(previewSlot, 0, Qt::AlignHCenter);   // the player's frames (or its reserved space), first under the box
-    area->addWidget(stats, 0, Qt::AlignHCenter);         // and the stats list right under the player
+    area->addWidget(stats);         // and the stats list right under the player
     area->addWidget(resControls);  // then the resolution to encode at...
     area->addWidget(crfControls);       // ...one CRF field per codec, each over its button...
     area->addLayout(encodeRow);         // ...and the two encode buttons below them
