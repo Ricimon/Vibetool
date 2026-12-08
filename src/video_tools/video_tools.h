@@ -34,7 +34,9 @@ class QProcess;
 class QProgressBar;
 class QPushButton;
 class QSpinBox;
-class QVideoWidget;
+class QVideoSink;
+
+class PreviewSurface;   // the preview that paints its frames and the crop lines itself, built in video_tools.cpp
 
 class VideoToolsPage : public QWidget
 {
@@ -60,19 +62,27 @@ private:
     void onWidthChanged(int width);   // either resolution field changed: keep the source's aspect ratio
     void onHeightChanged(int height);
     void applyScale(int percent);   // set both fields to <percent>% of the source, even-rounded
+    void syncCropOverlay();   // the green lines over the preview: visible while a real crop is in effect
     void checkDimensionError();   // odd width/height -> the red line under Encode (even again -> gone)
 
     QLineEdit *pathEdit = nullptr;
     QAudioOutput *audioOut = nullptr;   // The sound of the video is routed here — muted, so it never comes out loud
-    QMediaPlayer *player = nullptr;   // owns playback; renders into `video`
+    QMediaPlayer *player = nullptr;   // owns playback; its frames flow through `sink` into the preview
     QWidget *videoArea = nullptr;   // everything below the path box; always on screen (fields hold placeholders)
-    QVideoWidget *video = nullptr;    // the preview: the video's frames, in videoArea — hidden while no video is valid
+    PreviewSurface *preview = nullptr;   // the preview: paints the video's frames and crop lines itself — hidden while no video is valid
     QLabel *stats = nullptr;          // size / resolution / length list beneath the player
     QWidget *resControls = nullptr;   // the "Resolution [w] x [h] 100% 75% 50% 25%" row above the CRF field
     QSpinBox *widthSpin = nullptr;   // 0 x 0 until a valid video loads (or a value is typed)
     QSpinBox *heightSpin = nullptr;
     int srcW = 0, srcH = 0;    // source video's W x H (from metadata), aspect anchor for both fields
     bool resTouched = false;   // the user (or a %) changed the fields: stop auto-filling from metadata
+    QWidget *cropControls = nullptr;   // the "Crop [w] : [h] 16:9 1:1" row beneath the resolution
+    QPushButton *cropToggle = nullptr;   // toggle, like the Pin button: on -> the crop fields to its right are live
+    QLineEdit *cropWidthEdit = nullptr;   // the crop aspect's width / height: free-typed decimals, no arrows
+    QLineEdit *cropHeightEdit = nullptr;
+    bool cropTouched = false;   // the user (or a ratio button) changed the fields: stop auto-filling from metadata
+    bool cropSyncing = false;   // a field is being set programmatically: don't mark it touched
+    QVideoSink *sink = nullptr;   // the player's frame source; feeds the preview
     bool resSyncing = false;   // one field is being set programmatically: don't recompute back
     bool showDimensionError = false;   // the red line currently carries the even-dimension message
     bool encodeCanceled = false;   // this encode's exit is a user cancel, not an ffmpeg error
