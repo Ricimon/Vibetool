@@ -36,6 +36,8 @@ class QPushButton;
 class QSpinBox;
 class QVideoWidget;
 
+class CropOverlay;   // the green crop lines over the preview, built in video_tools.cpp
+
 class VideoToolsPage : public QWidget
 {
     Q_OBJECT
@@ -60,6 +62,7 @@ private:
     void onWidthChanged(int width);   // either resolution field changed: keep the source's aspect ratio
     void onHeightChanged(int height);
     void applyScale(int percent);   // set both fields to <percent>% of the source, even-rounded
+    void syncCropOverlay();   // the green lines over the preview: visible while a real crop is in effect
     void checkDimensionError();   // odd width/height -> the red line under Encode (even again -> gone)
 
     QLineEdit *pathEdit = nullptr;
@@ -73,6 +76,13 @@ private:
     QSpinBox *heightSpin = nullptr;
     int srcW = 0, srcH = 0;    // source video's W x H (from metadata), aspect anchor for both fields
     bool resTouched = false;   // the user (or a %) changed the fields: stop auto-filling from metadata
+    QWidget *cropControls = nullptr;   // the "Crop [w] : [h] 16:9 1:1" row beneath the resolution
+    QPushButton *cropToggle = nullptr;   // toggle, like the Pin button: on -> the crop fields to its right are live
+    QLineEdit *cropWidthEdit = nullptr;   // the crop aspect's width / height: free-typed decimals, no arrows
+    QLineEdit *cropHeightEdit = nullptr;
+    bool cropTouched = false;   // the user (or a ratio button) changed the fields: stop auto-filling from metadata
+    bool cropSyncing = false;   // a field is being set programmatically: don't mark it touched
+    CropOverlay *cropOverlay = nullptr;   // green lines over the preview marking the crop's area
     bool resSyncing = false;   // one field is being set programmatically: don't recompute back
     bool showDimensionError = false;   // the red line currently carries the even-dimension message
     bool encodeCanceled = false;   // this encode's exit is a user cancel, not an ffmpeg error

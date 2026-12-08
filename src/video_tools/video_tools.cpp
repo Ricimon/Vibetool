@@ -1,14 +1,17 @@
 #include "video_tools.h"
 
 #include <QAudioOutput>
+#include <QColor>
 #include <QDragEnterEvent>
 #include <QDragLeaveEvent>
 #include <QDir>
 #include <QDropEvent>
 #include <QFile>
 #include <QFileInfo>
+#include <QDoubleValidator>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QPainter>
 #include <QSpinBox>
 #include <QLabel>
 #include <QLineEdit>
@@ -52,6 +55,63 @@ static int evenRound(double value)
 {
     return qMax<int>(2, int(qRound(value))) & ~1;
 }
+
+// The crop's aspect (width / height) from the free-typed fields; 0 while either
+// field is empty or not a usable number, i.e. no crop applies.
+static double readCropRatio(QLineEdit *width, QLineEdit *height)
+{
+    bool okW = false, okH = false;
+    const double w = width->text().toDouble(&okW);
+    const double h = height->text().toDouble(&okH);
+    return (!okW || !okH || w <= 0 || h <= 0) ? 0 : w / h;
+}
+
+// The green crop lines: a mouse-transparent frame over the preview. It marks the
+// area a centered crop would keep - the frame letterboxed exactly like the video
+// widget shows it, and the aspect's centered fit inside that frame.
+class CropOverlay : public QWidget
+{
+public:
+    explicit CropOverlay(QWidget *parent)
+        : QWidget(parent)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents);   // drags pass through to the page
+        hide();
+    }
+    void setCrop(int width, int height, double aspect)
+    {
+        mW = width;
+        mH = height;
+        mAspect = aspect;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        if (mW == 0 || mH == 0 || mAspect <= 0)
+            return;
+        const double inA = double(mW) / mH;   // the video's aspect
+        double outA = double(width()) / height();
+        int fw = 0, fh = 0;
+        if (inA > outA) { fh = height(); fw = int(fh * inA + 0.5); }
+        else            { fw = width();  fh = int(fw / inA + 0.5); }
+        const int fx = (width() - fw) / 2, fy = (height() - fh) / 2;   // the letterboxed frame
+        double cw = fw, ch = fh;   // the crop: the aspect's centered fit inside the frame
+        if (fw / double(fh) > mAspect)
+            cw = fh * mAspect;
+        else
+            ch = fw / mAspect;
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(QColor(0, 200, 0), 3));
+        p.drawRect(QRectF(fx + (fw - cw) / 2, fy + (fh - ch) / 2, cw, ch));
+    }
+
+private:
+    int mW = 0, mH = 0;
+    double mAspect = 0;
+};
 
 // The line to show under Encode when ffmpeg fails: the last stderr line that
 // reads like an error, else the last non-empty line at all.
@@ -112,6 +172,12 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     // The player has no mouse UI of its own (no controls by design): let every drag
     // that lands on it reach the page's drop handler instead.
     video->setAttribute(Qt::WA_TransparentForMouseEvents);
+
+    // The green crop lines live in a frame over the preview: mouse-transparent like
+    // everything else on top, hidden unless a real crop is in effect.
+    cropOverlay = new CropOverlay(previewSlot);
+    cropOverlay->setObjectName(QStringLiteral("cropOverlay"));
+    cropOverlay->setGeometry(0, 0, previewWidth, previewHeight);
     // The list of stats about the current video, beneath the player: file size,
     // resolution, length.
     stats = new QLabel(videoArea);
@@ -156,7 +222,65 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     QObject::connect(widthSpin, &QSpinBox::valueChanged, this, &VideoToolsPage::onWidthChanged);
     QObject::connect(heightSpin, &QSpinBox::valueChanged, this, &VideoToolsPage::onHeightChanged);
 
-    // Beneath the resolution: one CRF field per codec, each over its own button.
+    // Beneath the resolution: the crop - a toggle (like the Pin button) that
+    // switches on a centered crop to an entered aspect ratio, applied after the
+    // scaling. Off by default; on, the fields and ratio buttons to its right
+    // are live. The fields are free-typed decimals, like typed numbers: no arrows.
+    cropControls = new QWidget(videoArea);
+    cropControls->setObjectName("cropControls");
+    cropToggle = new QPushButton("Crop", cropControls);
+    cropToggle->setObjectName("cropToggle");
+    cropToggle->setCheckable(true);
+    cropWidthEdit = new QLineEdit(cropControls);
+    cropWidthEdit->setObjectName("cropWidthInput");
+    cropWidthEdit->setValidator(new QDoubleValidator(0.0, 1e9, 2, cropWidthEdit));   // decimals, like the value
+    cropWidthEdit->setFixedWidth(widthSpin->width());
+    QLabel *cropColon = new QLabel(":", cropControls);
+    cropHeightEdit = new QLineEdit(cropControls);
+    cropHeightEdit->setObjectName("cropHeightInput");
+    cropHeightEdit->setValidator(new QDoubleValidator(0.0, 1e9, 2, cropHeightEdit));
+    cropHeightEdit->setFixedWidth(cropWidthEdit->width());
+    QPushButton *ratio169 = new QPushButton("16:9", cropControls);
+    ratio169->setObjectName("cropRatio16x9");
+    ratio169->setFixedWidth(45);
+    QPushButton *ratio11 = new QPushButton("1:1", cropControls);
+    ratio11->setObjectName("cropRatio1x1");
+    ratio11->setFixedWidth(ratio169->width());
+    QHBoxLayout *cropRow = new QHBoxLayout(cropControls);
+    cropRow->setContentsMargins(0, 0, 0, 0);
+    cropRow->addWidget(cropToggle);
+    cropRow->addWidget(cropWidthEdit);
+    cropRow->addWidget(cropColon);
+    cropRow->addWidget(cropHeightEdit);
+    cropRow->addWidget(ratio169);
+    cropRow->addWidget(ratio11);
+    cropRow->addStretch();
+    // No crop until the toggle is on: fields and ratio buttons start off.
+    cropWidthEdit->setText("0");
+    cropHeightEdit->setText("0");
+    for (QWidget *control : {static_cast<QWidget *>(cropWidthEdit), static_cast<QWidget *>(cropHeightEdit),
+                             static_cast<QWidget *>(ratio169), static_cast<QWidget *>(ratio11)})
+        control->setEnabled(false);
+    QObject::connect(cropToggle, &QPushButton::toggled, this, [this, ratio169, ratio11](bool on) {
+        for (QWidget *control : {static_cast<QWidget *>(cropWidthEdit), static_cast<QWidget *>(cropHeightEdit),
+                                 static_cast<QWidget *>(ratio169), static_cast<QWidget *>(ratio11)})
+            control->setEnabled(on);
+        syncCropOverlay();   // off never shows lines; on may, if the ratio differs
+    });
+    for (QLineEdit *edit : {cropWidthEdit, cropHeightEdit})
+        QObject::connect(edit, &QLineEdit::textChanged, this, [this](const QString &) {
+            if (!cropSyncing)
+                cropTouched = true;   // a typed value: stop auto-filling from metadata
+            syncCropOverlay();
+        });
+    const auto setRatio = [this](const char *w, const char *h) {
+        cropWidthEdit->setText(w);   // textChanged marks it touched and syncs the lines
+        cropHeightEdit->setText(h);
+    };
+    QObject::connect(ratio169, &QPushButton::clicked, this, [setRatio]() { setRatio("16", "9"); });
+    QObject::connect(ratio11, &QPushButton::clicked, this, [setRatio]() { setRatio("1", "1"); });
+
+    // Beneath the crop: one CRF field per codec, each over its own button.
     crfControls = new QWidget(videoArea);
     crfControls->setObjectName("crfControls");
     QLabel *crfLabel = new QLabel("CRF", crfControls);
@@ -270,6 +394,7 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     area->addWidget(previewSlot, 0, Qt::AlignHCenter);   // the player's frames (or its reserved space), first under the box
     area->addWidget(stats);         // and the stats list right under the player
     area->addWidget(resControls);  // then the resolution to encode at...
+    area->addWidget(cropControls);   // ...the crop toggle + aspect ratio...
     area->addWidget(crfControls);       // ...one CRF field per codec, each over its button...
     area->addLayout(encodeRow);         // ...and the two encode buttons below them
     area->addWidget(encodeError);  // conflict line, hidden unless it has text
@@ -339,6 +464,14 @@ void VideoToolsPage::updatePreview()
     widthSpin->setValue(0);
     heightSpin->setValue(0);
     resSyncing = false;
+    // Same for the crop: back to no crop until the new video's own aspect arrives
+    // (or the user types one).
+    cropTouched = false;
+    cropSyncing = true;
+    cropWidthEdit->setText("0");
+    cropHeightEdit->setText("0");
+    cropSyncing = false;
+    syncCropOverlay();
     syncControls();
 
     if (source.isEmpty()) {
@@ -373,6 +506,12 @@ void VideoToolsPage::refreshStats()
             resSyncing = false;
             checkDimensionError();   // sources with odd dimensions say so as well
         }
+        if (!cropTouched) {   // fresh load: the crop ratio starts at the source's own aspect
+            cropSyncing = true;
+            cropWidthEdit->setText(QString::number(srcW));
+            cropHeightEdit->setText(QString::number(srcH));
+            cropSyncing = false;
+        }
     }
 
     const QString resolutionText =
@@ -380,6 +519,19 @@ void VideoToolsPage::refreshStats()
                              : QStringLiteral("\u2013");
     stats->setText(QStringLiteral("Size: %1\nResolution: %2\nLength: %3")
                        .arg(formatSize(bytes), resolutionText, formatDuration(duration)));
+    syncCropOverlay();   // a new metadata resolution can open or close the green lines
+}
+
+// The green lines over the preview: visible only while a real crop is in effect -
+// the toggle on, a usable ratio typed, and an aspect that differs from the
+// video's own (the equal case crops nothing, so there is nothing to mark).
+void VideoToolsPage::syncCropOverlay()
+{
+    const double aspect = readCropRatio(cropWidthEdit, cropHeightEdit);
+    const double srcAspect = (srcW != 0 && srcH != 0) ? double(srcW) / srcH : 0;
+    cropOverlay->setCrop(srcW, srcH, aspect);
+    cropOverlay->setVisible(cropToggle->isChecked() && aspect > 0
+                            && srcAspect > 0 && !qFuzzyCompare(aspect, srcAspect));
 }
 
 // The window tears sub-pages down on the way back to Home: the QProcess dies
@@ -407,10 +559,19 @@ void VideoToolsPage::startEncode(bool av1)
     const int crf = av1 ? av1CrfEdit->value() : h264CrfEdit->value();
     const int width = widthSpin->value();
     const int height = heightSpin->value();
+    // The crop, while toggled on with usable fields: a centered cut to the entered
+    // aspect after the scaling. The resolution controls still name the size before
+    // it; what leaves the encoder is this - and that is what the file name carries.
+    const double cropAspect = cropToggle->isChecked() ? readCropRatio(cropWidthEdit, cropHeightEdit) : 0;
+    int outW = width, outH = height;
+    if (cropAspect > 0) {
+        outW = evenRound(qMin(double(width), double(height) * cropAspect));
+        outH = evenRound(qMin(double(height), double(width) / cropAspect));
+    }
     const QFileInfo info(path);
     const QString target = QDir(info.absolutePath())
                                .filePath(info.completeBaseName() +
-                                         QStringLiteral("_%1x%2_crf%3.mp4").arg(width).arg(height).arg(crf));
+                                         QStringLiteral("_%1x%2_crf%3.mp4").arg(outW).arg(outH).arg(crf));
     if (QFileInfo::exists(target)) {   // never overwrite: same error as the image converter
         encodeError->setText("File already exists");
         encodeError->show();
@@ -468,8 +629,11 @@ void VideoToolsPage::startEncode(bool av1)
     });
 
     QStringList args;
+    QString vf = QStringLiteral("scale=%1:%2").arg(width).arg(height);
+    if (cropAspect > 0)   // crop after the scaling; with only w/h, ffmpeg centers it
+        vf += QStringLiteral(",crop=%1:%2").arg(outW).arg(outH);
     args << "-y" << "-i" << path
-         << "-vf" << QStringLiteral("scale=%1:%2").arg(width).arg(height);
+         << "-vf" << vf;
     if (av1)   // AV1: libsvtav1 at that CRF (its own 0-63 scale), 8-bit like the sources here
         args << "-c:v" << "libsvtav1" << "-preset" << "6" << "-crf" << QString::number(crf)
             << "-pix_fmt" << "yuv420p";
