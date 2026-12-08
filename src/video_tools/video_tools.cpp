@@ -56,6 +56,13 @@ static int evenRound(double value)
     return qMax<int>(2, int(qRound(value))) & ~1;
 }
 
+// Greatest common divisor: factors a W:H ratio down to its shortest form (1920x1080 -> 16:9).
+static int gcd(int a, int b)
+{
+    while (b != 0) { const int r = a % b; a = b; b = r; }
+    return a;
+}
+
 // The crop's aspect (width / height) from the free-typed fields; 0 while either
 // field is empty or not a usable number, i.e. no crop applies.
 static double readCropRatio(QLineEdit *width, QLineEdit *height)
@@ -265,6 +272,15 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
         for (QWidget *control : {static_cast<QWidget *>(cropWidthEdit), static_cast<QWidget *>(cropHeightEdit),
                                  static_cast<QWidget *>(ratio169), static_cast<QWidget *>(ratio11)})
             control->setEnabled(on);
+        if (!on)   // off: the fields go back to the video's own factored-down aspect (0:0 while none is loaded)
+        {
+            cropTouched = false;
+            const int g = (srcW != 0 && srcH != 0) ? gcd(srcW, srcH) : 1;
+            cropSyncing = true;
+            cropWidthEdit->setText(QString::number((srcW != 0 && srcH != 0) ? srcW / g : 0));
+            cropHeightEdit->setText(QString::number((srcW != 0 && srcH != 0) ? srcH / g : 0));
+            cropSyncing = false;
+        }
         syncCropOverlay();   // off never shows lines; on may, if the ratio differs
     });
     for (QLineEdit *edit : {cropWidthEdit, cropHeightEdit})
@@ -506,10 +522,11 @@ void VideoToolsPage::refreshStats()
             resSyncing = false;
             checkDimensionError();   // sources with odd dimensions say so as well
         }
-        if (!cropTouched) {   // fresh load: the crop ratio starts at the source's own aspect
+        if (!cropTouched) {   // fresh load: the crop ratio starts at the source's own aspect, factored down (1920x1080 -> 16:9)
+            const int g = gcd(srcW, srcH);
             cropSyncing = true;
-            cropWidthEdit->setText(QString::number(srcW));
-            cropHeightEdit->setText(QString::number(srcH));
+            cropWidthEdit->setText(QString::number(srcW / g));
+            cropHeightEdit->setText(QString::number(srcH / g));
             cropSyncing = false;
         }
     }
