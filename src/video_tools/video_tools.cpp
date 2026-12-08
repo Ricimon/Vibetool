@@ -128,10 +128,17 @@ protected:
             cw = fh * mAspect;
         else
             ch = fw / mAspect;
+        // The lines hug the crop area from outside - offset by half the pen so a
+        // stroke touches its edge without ever covering it - and are clipped to
+        // the letterboxed frame: a segment that would run into the black margin
+        // or off the preview is simply not drawn.
+        const qreal halfPen = 1.5;
+        p.setClipRect(QRectF((width() - fw) / 2, (height() - fh) / 2, fw, fh));
         p.setRenderHint(QPainter::Antialiasing);
         p.setPen(QPen(QColor(0, 200, 0), 3));
-        p.drawRect(QRectF((width() - fw) / 2 + (fw - cw) / 2,
-                          (height() - fh) / 2 + (fh - ch) / 2, cw, ch));
+        const QRectF crop((width() - fw) / 2 + (fw - cw) / 2,
+                          (height() - fh) / 2 + (fh - ch) / 2, cw, ch);
+        p.drawRect(crop.adjusted(-halfPen, -halfPen, halfPen, halfPen));
     }
 
 private:
