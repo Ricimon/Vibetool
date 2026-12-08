@@ -6,7 +6,7 @@
 #include <QVBoxLayout>    // a layout: places widgets in a vertical column and re-lays them out on resize
 
 NumberToolsPage::NumberToolsPage(QWidget *parent)
-    : QWidget(parent), hexInput(nullptr), decOutput(nullptr), decInput(nullptr), hexOutput(nullptr)
+    : QWidget(parent)   // the members carry their nullptr defaults in the header
 {
     QLabel *content = new QLabel("Number tools", this);
     content->setAlignment(Qt::AlignCenter);

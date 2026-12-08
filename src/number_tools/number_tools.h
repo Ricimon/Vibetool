@@ -22,8 +22,8 @@ private:
     void updateDecOutput();   // row one: hex input -> the decimal value shown to its right
     void updateHexOutput();   // row two: decimal input -> the 0x-prefixed hex shown to its right
 
-    QLineEdit *hexInput;    // row one's field (the 0x is a prefix label, not typed text)
-    QLineEdit *decOutput;   // row one's output: the decimal conversion (read-only, copyable)
-    QLineEdit *decInput;    // row two's field (plain decimal digits)
-    QLineEdit *hexOutput;   // row two's output: the hexadecimal conversion (read-only, copyable)
+    QLineEdit *hexInput = nullptr;    // row one's field (the 0x is a prefix label, not typed text)
+    QLineEdit *decOutput = nullptr;   // row one's output: the decimal conversion (read-only, copyable)
+    QLineEdit *decInput = nullptr;    // row two's field (plain decimal digits)
+    QLineEdit *hexOutput = nullptr;   // row two's output: the hexadecimal conversion (read-only, copyable)
 };
