@@ -22,7 +22,7 @@ NumberToolsPage::NumberToolsPage(QWidget *parent)
     decOutput = new QLineEdit(this);
     decOutput->setObjectName("decOutput");
     decOutput->setReadOnly(true);   // output only: the user copies it, never types in it
-    decOutput->setAlignment(Qt::AlignRight);
+    // decOutput->setAlignment(Qt::AlignRight);
 
     // The two rows share one grid so the columns line up: the input-type label,
     // then a narrow column holding the hex field's 0x prefix (empty in row two),
@@ -32,13 +32,13 @@ NumberToolsPage::NumberToolsPage(QWidget *parent)
 
     QLabel *hexPrefix = new QLabel("0x", this);   // in front of the hex field,
     hexPrefix->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    hexPrefix->setContentsMargins(0, 0, 6, 0);   // a little air before the field
+    hexPrefix->setContentsMargins(0, 0, 0, 0);   // a little air before the field
     rows->addWidget(hexPrefix, 0, 1);
     rows->addWidget(hexInput,  0, 2);
 
     QLabel *arrow1 = new QLabel(QChar(0x2192), this);   // the row's "goes to" arrow
     arrow1->setAlignment(Qt::AlignCenter);
-    arrow1->setContentsMargins(8, 0, 8, 0);   // air on both sides of the arrow
+    arrow1->setContentsMargins(8, 0, 8, 5);   // air on both sides of the arrow
     rows->addWidget(arrow1,    0, 3);
     rows->addWidget(decOutput, 0, 4);
 
@@ -48,7 +48,7 @@ NumberToolsPage::NumberToolsPage(QWidget *parent)
     hexOutput = new QLineEdit(this);
     hexOutput->setObjectName("hexOutput");
     hexOutput->setReadOnly(true);   // output only: the user copies it, never types in it
-    hexOutput->setAlignment(Qt::AlignRight);
+    // hexOutput->setAlignment(Qt::AlignRight);
 
     QLabel *decLabel = new QLabel("Decimal", this);
     decLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
@@ -60,7 +60,7 @@ NumberToolsPage::NumberToolsPage(QWidget *parent)
 
     QLabel *arrow2 = new QLabel(QChar(0x2192), this);   // the row's "goes to" arrow
     arrow2->setAlignment(Qt::AlignCenter);
-    arrow2->setContentsMargins(8, 0, 8, 0);   // air on both sides of the arrow
+    arrow2->setContentsMargins(8, 0, 8, 5);   // air on both sides of the arrow
     rows->addWidget(arrow2,    1, 3);
     rows->addWidget(hexOutput, 1, 4);
     rows->setHorizontalSpacing(0);   // columns touch; the air is each label's own margin
