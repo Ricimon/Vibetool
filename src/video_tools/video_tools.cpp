@@ -23,6 +23,8 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QResizeEvent>
+#include <QThread>
+#include <QTimer>
 #include <QImage>
 #include <QVideoFrame>
 #include <QVideoSink>
@@ -74,6 +76,155 @@ static double readCropRatio(QLineEdit *width, QLineEdit *height)
     const double w = width->text().toDouble(&okW);
     const double h = height->text().toDouble(&okH);
     return (!okW || !okH || w <= 0 || h <= 0) ? 0 : w / h;
+}
+
+// Turn a decoded frame into a QImage without QVideoFrame::toImage(). On Windows,
+// toImage() routes every frame through Qt Multimedia's qImageFromVideoFrame: a
+// per-thread D3D11 device, and per frame a full-resolution GPU texture upload,
+// shader pass and synchronous readback - whose destroyed VRAM WDDM frees in
+// batches, so GPU memory ramps and drops in a sawtooth while the preview plays
+// (spilling into system RAM once VRAM is full). The formats the Windows Media
+// Foundation sink can deliver are handled here instead: RGB frames are wrapped
+// zero-copy (MF's ARGB32/RGB32 are BGRA-ordered bytes in memory - exactly
+// QImage's ARGB32/RGBX8888 layout on a little-endian machine), and the 4:2:0 /
+// 4:2:2 YUV ones are converted below with the same integer BT.601 constants and
+// limited-range handling as Qt's own CPU fallback (qvideoframeconversionhelper.cpp),
+// so colors come out identical. Anything else (AYUV, 10-bit, ...) falls back to
+// toImage() - untouched behavior for formats that cannot arrive from MF.
+static inline int clampByte(int v) { return v > 255 ? 255 : (v < 0 ? 0 : v); }
+
+// One luma sample + the chroma terms of its 2x2 block -> an opaque RGB32 pixel,
+// byte-for-byte the arithmetic of Qt's qYUVToARGB32 (including its +128 roundings).
+static inline quint32 yuvPixel(int y, int rv, int guv, int bu)
+{
+    const int yy = (y - 16) * 298;
+    return 0xff000000u
+            | (quint32(clampByte((yy + rv) >> 8)) << 16)
+            | (quint32(clampByte((yy - guv) >> 8)) << 8)
+            | quint32(clampByte((yy + bu) >> 8));
+}
+
+// The chroma terms shared by one 2x2 luma block (u/v already minus their 128 bias).
+static inline void chromaTerms(int uu, int vv, int &rv, int &guv, int &bu)
+{
+    rv = 409 * vv + 128;
+    guv = 100 * uu + 208 * vv + 128;
+    bu = 516 * uu + 128;
+}
+
+// 4:2:0 planar -> RGB32, two luma rows per chroma row. u/v may be separate planes
+// stepped one per chroma sample (I420/YV12) or interleaved in a single plane
+// stepped two (NV12: v sits at u + 1). height must be even.
+static void yuv420ToRGB32(const uchar *yPlane, int yStride,
+                          const uchar *uPlane, int uStride,
+                          const uchar *vPlane, int vStride, int uvPixelStride,
+                          uchar *out, int width, int height)
+{
+    for (int row = 0; row < height; row += 2) {
+        const uchar *lineY0 = yPlane + row * yStride;
+        const uchar *lineY1 = lineY0 + yStride;
+        const uchar *lineU = uPlane + (row / 2) * uStride;
+        const uchar *lineV = vPlane + (row / 2) * vStride;
+        quint32 *out0 = reinterpret_cast<quint32 *>(out + row * width * 4);
+        quint32 *out1 = reinterpret_cast<quint32 *>(out + (row + 1) * width * 4);
+        for (int i = 0; i < width; i += 2) {
+            int rv, guv, bu;
+            chromaTerms(lineU[(i / 2) * uvPixelStride] - 128,
+                        lineV[(i / 2) * uvPixelStride] - 128, rv, guv, bu);
+            out0[i] = yuvPixel(lineY0[i], rv, guv, bu);
+            out0[i + 1] = yuvPixel(lineY0[i + 1], rv, guv, bu);
+            out1[i] = yuvPixel(lineY1[i], rv, guv, bu);
+            out1[i + 1] = yuvPixel(lineY1[i + 1], rv, guv, bu);
+        }
+    }
+}
+
+// UYVY (4:2:2, one U and V per two luma samples, packed U-Y-V-Y) -> RGB32.
+static void uyvyToRGB32(const uchar *src, int stride, uchar *out, int width, int height)
+{
+    for (int row = 0; row < height; ++row) {
+        const uchar *line = src + row * stride;
+        quint32 *outRow = reinterpret_cast<quint32 *>(out + row * width * 4);
+        for (int i = 0; i < width; i += 2) {
+            int rv, guv, bu;
+            chromaTerms(line[i * 2] - 128, line[i * 2 + 2] - 128, rv, guv, bu);
+            outRow[i] = yuvPixel(line[i * 2 + 1], rv, guv, bu);
+            outRow[i + 1] = yuvPixel(line[i * 2 + 3], rv, guv, bu);
+        }
+    }
+}
+
+static QImage yuvFrameToImage(const QVideoFrame &frame)
+{
+    const int width = frame.width();
+    const int height = frame.height();
+    QImage image(width, height, QImage::Format_RGB32);
+    image.fill(Qt::black);   // an odd height's last row has no chroma partner
+    QVideoFrame varFrame = frame;   // map()/bits() are non-const; the copy shares the pixels
+    if (!varFrame.map(QVideoFrame::ReadOnly))
+        return {};
+    uchar *out = image.bits();
+    const int yStride = varFrame.bytesPerLine(0);
+    switch (frame.pixelFormat()) {
+    case QVideoFrameFormat::Format_YUV420P:   // planes: Y, U, V
+        yuv420ToRGB32(varFrame.bits(0), yStride, varFrame.bits(1), varFrame.bytesPerLine(1),
+                      varFrame.bits(2), varFrame.bytesPerLine(2), 1, out, width, height & ~1);
+        break;
+    case QVideoFrameFormat::Format_YV12:      // planes: Y, V, U (chroma swapped)
+        yuv420ToRGB32(varFrame.bits(0), yStride, varFrame.bits(2), varFrame.bytesPerLine(2),
+                      varFrame.bits(1), varFrame.bytesPerLine(1), 1, out, width, height & ~1);
+        break;
+    case QVideoFrameFormat::Format_NV12:      // planes: Y, interleaved UV
+        yuv420ToRGB32(varFrame.bits(0), yStride, varFrame.bits(1), varFrame.bytesPerLine(1),
+                      varFrame.bits(1) + 1, varFrame.bytesPerLine(1), 2, out, width, height & ~1);
+        break;
+    case QVideoFrameFormat::Format_UYVY:
+        uyvyToRGB32(varFrame.bits(0), yStride, out, width, height);
+        break;
+    default:
+        break;   // unreachable: frameToQImage only calls this for the four above
+    }
+    varFrame.unmap();
+    return image;
+}
+
+static QImage frameToQImage(const QVideoFrame &frame)
+{
+    switch (frame.pixelFormat()) {
+    case QVideoFrameFormat::Format_BGRA8888:
+    case QVideoFrameFormat::Format_BGRA8888_Premultiplied:
+    case QVideoFrameFormat::Format_BGRX8888: {
+        QVideoFrame varFrame = frame;   // map()/bits() are non-const; the copy shares the pixels
+        if (!varFrame.map(QVideoFrame::ReadOnly))
+            return {};
+        // The image borrows the mapped frame's bits: the holder keeps the frame
+        // (mapped, refcounted) alive for the image's lifetime, and unmaps it
+        // when the image goes away.
+        struct MappedFrame { QVideoFrame frame; };
+        auto *holder = new MappedFrame{varFrame};
+        const QImage::Format format =
+                frame.pixelFormat() == QVideoFrameFormat::Format_BGRX8888
+                ? QImage::Format_RGBX8888
+                : (frame.pixelFormat() == QVideoFrameFormat::Format_BGRA8888_Premultiplied
+                           ? QImage::Format_ARGB32_Premultiplied
+                           : QImage::Format_ARGB32);
+        return QImage(varFrame.bits(0), varFrame.width(), varFrame.height(),
+                      varFrame.bytesPerLine(0), format,
+                      [](void *context) {
+                          auto *holder = static_cast<MappedFrame *>(context);
+                          holder->frame.unmap();
+                          delete holder;
+                      },
+                      holder);
+    }
+    case QVideoFrameFormat::Format_YUV420P:
+    case QVideoFrameFormat::Format_YV12:
+    case QVideoFrameFormat::Format_NV12:
+    case QVideoFrameFormat::Format_UYVY:
+        return yuvFrameToImage(frame);
+    default:
+        return frame.toImage();
+    }
 }
 
 // The preview surface: paints the decoded video frames itself - ordinary 2D
@@ -404,9 +555,26 @@ VideoToolsPage::VideoToolsPage(QWidget *parent)
     player = new QMediaPlayer(this);
     sink = new QVideoSink(this);   // the frames flow into this, and from it into the preview
     player->setVideoSink(sink);
-    QObject::connect(sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
-        preview->setFrame(frame.toImage());
-    });
+    // Frames are converted off the GUI thread (see onVideoFrame), and the
+    // connection is DIRECT on purpose. The backend emits from its own decoder
+    // thread; a queued connection would park every frame in the GUI thread's
+    // event queue whenever that thread is busy — and each parked event carries
+    // a QVideoFrame pinning a decoder buffer in system RAM, so on a big video
+    // the backlog grows into gigabytes. Direct, onVideoFrame runs right there
+    // on the decoder thread and only stores the newest frame under a mutex
+    // (older pending ones are replaced, never queued). The conversion happens
+    // on the converter thread (created here, on this thread, and joined in the
+    // destructor), and the converted frame comes back through framePump — a
+    // timer, not a posted event: nothing may queue calls onto a page that is
+    // being torn down (see the destructor).
+    QObject::connect(sink, &QVideoSink::videoFrameChanged, this, &VideoToolsPage::onVideoFrame,
+                     Qt::DirectConnection);
+    framePump = new QTimer(this);   // the page's child: dies (and stops) with the page
+    framePump->setInterval(16);     // ~60 Hz pickup: finer than any video's frame rate
+    QObject::connect(framePump, &QTimer::timeout, this, &VideoToolsPage::deliverReadyFrame);
+    // The converter thread: created idle here (this thread owns the QThread
+    // object); onVideoFrame starts it on the first frame, the destructor joins it.
+    converterThread = QThread::create([this]() { convertLoop(); });
     player->setAudioOutput(audioOut);
     player->setLoops(-1);   // play forever: -1 = loop indefinitely
 
@@ -465,6 +633,13 @@ void VideoToolsPage::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
     dropBorder->setGeometry(rect());   // the border frame always covers the whole page
+    {
+        // The converter scales to this (read under frameMutex by onVideoFrame's
+        // thread and the converter): a widget may only be touched from the GUI
+        // thread, which this is.
+        QMutexLocker lock(&frameMutex);
+        previewDpr = preview->devicePixelRatioF();
+    }
 }
 
 QString VideoToolsPage::filePath() const
@@ -523,6 +698,14 @@ void VideoToolsPage::updatePreview()
 
     preview->show();
     refreshStats();   // file size is known right away; the rest arrives with metadata
+    // The GUI-side pickup of converted frames starts here — a QTimer may only be
+    // started by its owning thread, and this is it — together with the preview's
+    // pixel ratio for the converter to scale to (refreshed on every resize too).
+    {
+        QMutexLocker lock(&frameMutex);
+        previewDpr = preview->devicePixelRatioF();
+    }
+    framePump->start();
     player->play();   // auto-play from the start, whatever the current position is
 }
 
@@ -580,9 +763,116 @@ void VideoToolsPage::syncCropOverlay()
 // half-destroyed page — detach it first, then remove the partial output.
 VideoToolsPage::~VideoToolsPage()
 {
+    // Cut the frame feed first: the player (and the sink) are children, so they
+    // only die after this destructor returns — until then the backend may still
+    // emit frames from its decoder thread, and the connection is DIRECT: a call
+    // landing on a half-destroyed page is a use-after-free. Detaching the
+    // connection here closes that window for calls not already in flight.
+    QObject::disconnect(sink, &QVideoSink::videoFrameChanged, this, nullptr);
+    // Then stop the converter, taking frameMutex on the way: stopConverter locks
+    // it, so any onVideoFrame call that slipped past the disconnect finishes
+    // before the page's members start going away. After this returns, nothing
+    // outside the page can reach its members any more — the connection is gone
+    // and the converter thread has exited (it never posts events of its own;
+    // the pickup is framePump's timer, which dies with the page).
+    stopConverter();
     if (encoder != nullptr) {
         encoder->disconnect(this);
         QFile::remove(encodeTarget);
+    }
+}
+
+// A decoded frame arrived — on the backend's own decoder thread, the connection
+// being direct (see the constructor): remember it as the one to show, and start
+// the converter thread if this is the first frame. Nothing here touches a
+// widget — the pending frame is only a refcounted copy, and when a newer frame
+// lands while the previous one is still converting, it replaces the pending one
+// instead of queueing behind it, so even a huge video can't grow a backlog of
+// frames, in the event queue or anywhere else. framePump is deliberately not
+// touched: a QTimer may only be started by its owning thread, and updatePreview
+// starts it there when a video loads.
+void VideoToolsPage::onVideoFrame(const QVideoFrame &frame)
+{
+    QMutexLocker lock(&frameMutex);
+    if (converterStopped)
+        return;   // the page is being torn down: nothing left to convert for
+    pendingFrame = frame;
+    hasPendingFrame = true;
+    if (!converterStarted) {   // the first frame ever: set the converter going
+        converterStarted = true;
+        converterThread->start();   // QThread::start is safe from any thread
+    }
+    frameWake.wakeOne();
+}
+
+// The converter thread's loop: take the pending frame, convert it to RGB and
+// downscale it to the preview's size — pixel-ratio aware, so a HiDPI preview
+// stays crisp — and hand the small image back to the preview for a cheap blit.
+// All of this per-frame heavy lifting (the conversion, the full-resolution
+// scale) happens here instead of on the GUI thread; frames left pending while
+// a conversion runs are simply replaced by newer ones (see onVideoFrame).
+void VideoToolsPage::convertLoop()
+{
+    for (;;) {
+        QVideoFrame frame;
+        qreal dpr;
+        {
+            QMutexLocker lock(&frameMutex);
+            while (!hasPendingFrame && !converterStopped)
+                frameWake.wait(&frameMutex);
+            if (converterStopped)
+                return;
+            frame = pendingFrame;
+            hasPendingFrame = false;
+            dpr = previewDpr;
+        }
+        // frameToQImage, not toImage(): on Windows toImage() would round-trip
+        // every frame through the GPU (see its comment) - the VRAM sawtooth.
+        QImage image = frameToQImage(frame);
+        if (image.isNull())
+            continue;
+        const QImage small = image.scaled(QSize(qRound(previewWidth * dpr), qRound(previewHeight * dpr)),
+                                          Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        // Hand it over for the GUI thread to pick up (deliverReadyFrame, on the
+        // framePump timer). No posted event: a converter that queues calls onto
+        // the page would race the page's destruction — this hand-over cannot.
+        // An undelivered frame is simply replaced by the next one.
+        QMutexLocker lock(&frameMutex);
+        readyFrame = small;
+        hasReadyFrame = true;
+    }
+}
+
+// The GUI-side pickup (framePump's timeout): take whatever the converter has
+// produced since the last tick and show it. Refcounted copy out, then paint.
+void VideoToolsPage::deliverReadyFrame()
+{
+    QImage image;
+    {
+        QMutexLocker lock(&frameMutex);
+        if (!hasReadyFrame)
+            return;
+        image = readyFrame;
+        hasReadyFrame = false;
+    }
+    preview->setFrame(image);
+}
+
+// Destruction: stop the converter and wait for it to exit, before any member
+// goes away (the pages are torn down on every return to Home).
+void VideoToolsPage::stopConverter()
+{
+    {
+        QMutexLocker lock(&frameMutex);
+        converterStopped = true;
+        hasPendingFrame = false;
+    }
+    frameWake.wakeAll();
+    if (converterThread != nullptr) {
+        if (converterThread->isRunning())   // never started: nothing to wait for
+            converterThread->wait();
+        delete converterThread;   // the constructor's thread: deleted where created
+        converterThread = nullptr;
     }
 }
 
