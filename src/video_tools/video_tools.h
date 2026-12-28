@@ -1,13 +1,19 @@
 #pragma once
 
+#include <QImage>
+#include <QMutex>
 #include <QString>
 #include <QStringList>
+#include <QVideoFrame>
+#include <QWaitCondition>
 #include <QWidget>
 
 class QDragEnterEvent;
 class QDragLeaveEvent;
 class QDropEvent;
 class QResizeEvent;
+class QThread;
+class QTimer;
 
 // "Video tools" sub-page. A path box sits in the middle of the page; drop a
 // file on it (or type/paste a path) and, if it is an .mp4, the video plays
@@ -64,6 +70,10 @@ private:
     void applyScale(int percent);   // set both fields to <percent>% of the source, even-rounded
     void syncCropOverlay();   // the green lines over the preview: visible while a real crop is in effect
     void checkDimensionError();   // odd width/height -> the red line under Encode (even again -> gone)
+    void onVideoFrame(const QVideoFrame &frame);   // a decoded frame arrived: remember it, ensure the converter runs
+    void convertLoop();   // the converter thread: convert + downscale pending frames until stopped
+    void stopConverter();   // destruction: stop the converter and wait for it to exit
+    void deliverReadyFrame();   // the GUI-side pickup: hand the converter's newest frame to the preview
 
     QLineEdit *pathEdit = nullptr;
     QAudioOutput *audioOut = nullptr;   // The sound of the video is routed here — muted, so it never comes out loud
@@ -83,6 +93,22 @@ private:
     bool cropTouched = false;   // the user (or a ratio button) changed the fields: stop auto-filling from metadata
     bool cropSyncing = false;   // a field is being set programmatically: don't mark it touched
     QVideoSink *sink = nullptr;   // the player's frame source; feeds the preview
+    // The preview's frame pipeline: sink frames are converted to QImages off the
+    // GUI thread (convertLoop), so even a big video never stalls the UI. The sink
+    // connection is direct, so onVideoFrame runs on the backend's decoder thread
+    // and only the newest frame is ever held — no frame is ever parked in the GUI
+    // thread's event queue (each parked one would pin a decoder buffer in RAM).
+    QThread *converterThread = nullptr;   // created with the page; started on the first frame; joined in the destructor
+    QTimer *framePump = nullptr;   // the GUI-side pickup: polls readyFrame while frames flow
+    QMutex frameMutex;              // guards everything below it
+    QWaitCondition frameWake;       // wakes the converter when a frame lands (or on stop)
+    QVideoFrame pendingFrame;       // the newest decoded frame, not converted yet
+    qreal previewDpr = 1;           // the preview's pixel ratio, set on the GUI thread (resizeEvent/updatePreview)
+    bool hasPendingFrame = false;
+    QImage readyFrame;              // the newest converted frame, waiting for the pickup
+    bool hasReadyFrame = false;
+    bool converterStarted = false;   // the thread exists
+    bool converterStopped = false;   // the destructor asked the thread to exit
     bool resSyncing = false;   // one field is being set programmatically: don't recompute back
     bool showDimensionError = false;   // the red line currently carries the even-dimension message
     bool encodeCanceled = false;   // this encode's exit is a user cancel, not an ffmpeg error

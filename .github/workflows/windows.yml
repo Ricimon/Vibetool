@@ -5,6 +5,9 @@
 # the same Qt point release as the Linux build).
 name: Build Windows
 
+permissions:
+  contents: read
+
 on:
   push:
     branches:

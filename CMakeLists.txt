@@ -25,6 +25,7 @@ set(SOURCES
     src/image_converter/image_decode.cpp
     src/video_tools/video_tools.cpp
     src/google_translate/google_translate.cpp
+    src/number_tools/number_tools.cpp
     src/icons.qrc   # Qt resource file: assets embedded into the exe (icon.ico)
     src/fonts.qrc)  # Qt resource file: assets embedded into the exe (Roboto font)
 
